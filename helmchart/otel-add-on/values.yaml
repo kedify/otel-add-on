@@ -473,7 +473,7 @@ otelOperator:
 otelCollector:
   # -- If enabled, the OTel collector sub-chart will be rendered
   enabled: false
-  # -- Valid values are "daemonset", "deployment", "sidecar" and "statefulset"
+  # -- Valid values are "daemonset", "deployment", and "statefulset" (for "sidecar" injection, you will have to use the otelOperator sub-chart and install it w/ CertManager)
   mode: deployment
   image:
     # -- Container image - OTel collector distribution
