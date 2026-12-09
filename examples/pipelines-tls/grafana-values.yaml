@@ -1,13 +1,27 @@
 # https://github.com/grafana/helm-charts/blob/grafana-8.10.3/charts/grafana/values.yaml
 # helm install --create-namespace -n observability grafana grafana/grafana -f grafana-values.yaml
 
+# This build supports ML-DSA-87 in the Prometheus datasource's TLS client.
+image:
+  tag: "13.3.3"
+
+envValueFrom:
+  PROMETHEUS_CA:
+    secretKeyRef:
+      name: keda-otel-root-ca-bundle
+      key: rootCA.crt
+
 datasources:
   precreated-datasources.yaml:
     apiVersion: 1
     datasources:
       - name: Internal Prometheus
         type: prometheus
-        url: http://prometheus-server
+        url: https://prometheus-server.observability.svc
+        jsonData:
+          tlsAuthWithCACert: true
+        secureJsonData:
+          tlsCACert: $PROMETHEUS_CA
         isDefault: true
         uid: prometheus
 

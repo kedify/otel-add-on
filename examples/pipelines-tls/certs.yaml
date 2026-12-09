@@ -148,6 +148,10 @@ spec:
     - server auth
     - client auth
   dnsNames:
+    - "prometheus-server.observability.svc.cluster.local"
+    - "prometheus-server.observability.svc"
+    - "prometheus-server"
+    - "localhost" # Local self-scrape and the demo's browser port.
     - "prometheus.observability.svc.cluster.local"
     - "prometheus.observability.svc"
     - "prometheus"

@@ -17,9 +17,35 @@ configmapReload:
   prometheus:
     enabled: false
 
+serverFiles:
+  web.yml:
+    tls_server_config:
+      cert_file: /etc/prometheus/tls/tls.crt
+      key_file: /etc/prometheus/tls/tls.key
+      min_version: TLS13
+
+scrapeConfigs:
+  prometheus:
+    scheme: https
+    tls_config:
+      ca_file: /etc/ca-certificate/rootCA.crt
+
 server:
   extraFlags:
     - web.enable-remote-write-receiver
+  extraArgs:
+    web.config.file: /etc/config/web.yml
+  extraSecretMounts:
+    - name: prometheus-tls
+      secretName: prometheus-cert-secret
+      mountPath: /etc/prometheus/tls
+      readOnly: true
+    - name: prometheus-ca
+      secretName: keda-otel-root-ca-bundle
+      mountPath: /etc/ca-certificate
+      readOnly: true
+  # The default k3d kubelet cannot authenticate an ML-DSA-87 TLS handshake.
+  tcpSocketProbeEnabled: true
   readinessProbeInitialDelay: 90
   retention: "7d"
   retentionSize: "1GB"
@@ -32,5 +58,6 @@ server:
       memory: 800Mi
   service:
     type: NodePort
+    servicePort: 443
   tsdb:
     out_of_order_time_window: 60s

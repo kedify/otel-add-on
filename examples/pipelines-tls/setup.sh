@@ -45,6 +45,7 @@ helm upgrade -i --create-namespace -n cert-manager trust-manager jetstack/trust-
 kubectl apply -f "${DIR}/certs.yaml"
 kubectl wait --for=condition=Ready --timeout=300s -n keda certificate/keda-otel-scaler-cert
 kubectl wait --for=condition=Ready --timeout=300s -n observability certificate/router-collector-cert
+kubectl wait --for=condition=Ready --timeout=300s -n observability certificate/prometheus-cert
 kubectl wait --for=condition=Ready --timeout=300s -n app certificate/sidecar-collector-cert
 kubectl wait --for=condition=Synced --timeout=300s bundle/keda-otel-root-ca-bundle
 
@@ -55,7 +56,7 @@ helm upgrade -i keda kedify/keda --namespace keda --create-namespace --version v
   --set certificates.certManager.issuer.generate=true \
   --set certificates.certManager.generateCA=true
 # prometheus
-helm upgrade -i --create-namespace -n observability prometheus prometheus-community/prometheus -f ${DIR}/prometheus-values.yaml
+helm upgrade -i --create-namespace -n observability prometheus prometheus/prometheus --version 31.0.2 -f "${DIR}/prometheus-values.yaml"
 # grafana
 helm upgrade -i --create-namespace -n observability grafana grafana/grafana -f ${DIR}/grafana-values.yaml
 
@@ -102,8 +103,8 @@ Continue with:
 # nginx app
 open http://localhost:8080
 
-# prometheus
-open http://localhost:8081
+# Prometheus UI (requires ML-DSA support and trust in the demo CA)
+open https://localhost:8081
 
 # grafana dashboard
 open http://localhost:8082/dashboards
