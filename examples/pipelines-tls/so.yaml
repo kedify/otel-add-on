@@ -1,4 +1,15 @@
 apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: scaler-ca
+  namespace: app
+spec:
+  secretTargetRef:
+    - parameter: caCert
+      name: keda-otel-root-ca-bundle
+      key: rootCA.crt
+---
+apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
   name: nginx
@@ -8,16 +19,11 @@ spec:
     name: nginx
   triggers:
     - type: external
+      authenticationRef:
+        name: scaler-ca
       metadata:
         scalerAddress: "keda-otel-scaler.keda.svc:4318"
         enableTLS: "true"
-        unsafeSsl: "true"
-        caCert: |
-${_caCertPem}
-        tlsClientCert: |
-${_tlsClientCert}
-        tlsClientKey: |
-${_tlsClientKey}
         metricQuery: "sum(nginx_requests{deployment=nginx, namespace=app})"
         operationOverTime: "rate"
         targetValue: "2"

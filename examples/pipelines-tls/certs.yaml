@@ -19,8 +19,8 @@ spec:
   renewBefore: 78840h # 9y
   privateKey:
     rotationPolicy: Always
-    algorithm: ECDSA
-    size: 256
+    algorithm: MLDSA
+    size: 87
   issuerRef:
     name: keda-otel-root-ca-issuer-selfsigned
     kind: ClusterIssuer
@@ -44,7 +44,6 @@ metadata:
   namespace: cert-manager
 spec:
   sources:
-    - useDefaultCAs: false
     - secret:
         name: keda-otel-root-ca-secret
         key: "tls.crt"
@@ -64,7 +63,10 @@ spec:
   renewBefore: 45m
   privateKey:
     rotationPolicy: Always
+    algorithm: MLDSA
+    size: 87
   usages:
+    - digital signature
     - server auth
     - client auth
   dnsNames:
@@ -87,7 +89,10 @@ spec:
   renewBefore: 45m
   privateKey:
     rotationPolicy: Always
+    algorithm: MLDSA
+    size: 87
   usages:
+    - digital signature
     - server auth
     - client auth
   dnsNames:
@@ -110,7 +115,10 @@ spec:
   renewBefore: 45m
   privateKey:
     rotationPolicy: Always
+    algorithm: MLDSA
+    size: 87
   usages:
+    - digital signature
     - server auth
     - client auth
   dnsNames:
@@ -133,7 +141,10 @@ spec:
   renewBefore: 45m
   privateKey:
     rotationPolicy: Always
+    algorithm: MLDSA
+    size: 87
   usages:
+    - digital signature
     - server auth
     - client auth
   dnsNames:
@@ -156,7 +167,10 @@ spec:
   renewBefore: 45m
   privateKey:
     rotationPolicy: Always
+    algorithm: MLDSA
+    size: 87
   usages:
+    - digital signature
     - server auth
     - client auth
   dnsNames:

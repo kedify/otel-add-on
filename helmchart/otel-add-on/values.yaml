@@ -80,13 +80,15 @@ settings:
     noBanner: false
   
   tls:
+    # -- Policy for both TLS-enabled scaler gRPC listeners. mlkem1024 requires TLS 1.3 with standalone ML-KEM-1024 or the P-384 hybrid (Go 1.26+ for the hybrid). mldsa87 requires ML-DSA-87 identities and also permits P-384 key exchange. compatible uses the Go/gRPC defaults for older peers.
+    profile: mlkem1024
     # -- (optional) path to CA certificate. When provided, the client certificate will be verified using this CA where "client" ~ another OTLP exporter.
     caFile: ""
     # -- (optional) path to TLS certificate that will be used for OTLP receiver
     certFile: ""
     # -- (optional) path to TLS key that will be used for OTLP receiver
     keyFile: ""
-    # -- (optional) specifies the duration after which the certificates will be reloaded.
+    # -- (optional) interval for reloading the OTLP and KEDA server certificates on new TLS connections.
     # This is useful when using the CertManager for rotating the certs mounted as Secrets.
     reloadInterval: "5m"
     keda:

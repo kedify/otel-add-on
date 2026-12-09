@@ -2,6 +2,8 @@ settings:
   metricStore:
     retentionSeconds: 20
   tls:
+    # This demo uses the older Collector and certificates from make test-certs.
+    profile: compatible
     caFile: "/etc/ca-certificate/rootCA.crt"
     # kubectl -nkeda create secret tls server-tls --cert=certs/server.crt --key=certs/server.key
     certFile: "/etc/server-tls/tls.crt"

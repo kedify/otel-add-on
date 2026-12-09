@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 
+	"go.opentelemetry.io/collector/config/configgrpc"
 	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
@@ -36,8 +37,9 @@ const (
 
 // otlpReceiver is the type that exposes Trace and Metrics reception.
 type otlpReceiver struct {
-	cfg        *otlpreceiver.Config
-	serverGRPC *grpc.Server
+	cfg           *otlpreceiver.Config
+	serverGRPC    *grpc.Server
+	serverOptions []configgrpc.ToServerOption
 
 	nextMetrics consumer.Metrics
 	shutdownWG  sync.WaitGroup
@@ -52,9 +54,10 @@ type otlpReceiver struct {
 // NewOtlpReceiver just creates the OpenTelemetry receiver services. It is the caller's
 // responsibility to invoke the respective Start*Reception methods as well
 // as the various Stop*Reception methods to end it.
-func NewOtlpReceiver(cfg *otlpreceiver.Config, set *receiver.Settings, memStore types.MemStore, debug bool) (*otlpReceiver, error) {
+func NewOtlpReceiver(cfg *otlpreceiver.Config, set *receiver.Settings, memStore types.MemStore, debug bool, opts ...configgrpc.ToServerOption) (*otlpReceiver, error) {
 	r := &otlpReceiver{
 		cfg:            cfg,
+		serverOptions:  opts,
 		nextMetrics:    nil,
 		settings:       set,
 		metricMemStore: memStore,
@@ -81,7 +84,7 @@ func (r *otlpReceiver) startGRPCServer(host component.Host) error {
 	}
 
 	var err error
-	if r.serverGRPC, err = r.cfg.GRPC.ToServer(context.Background(), host, r.settings.TelemetrySettings); err != nil {
+	if r.serverGRPC, err = r.cfg.GRPC.ToServer(context.Background(), host, r.settings.TelemetrySettings, r.serverOptions...); err != nil {
 		return err
 	}
 

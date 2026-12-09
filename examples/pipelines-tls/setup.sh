@@ -5,7 +5,7 @@ command -v figlet &> /dev/null && {
   __wid=$(/usr/bin/tput cols) && _wid=$(( __wid < 155 ? __wid : 155 ))
   figlet -w${_wid} OTel Operator + multiple collectors
 }
-echo "Architecture (all communication goes via TLS):"
+echo "Scaling pipeline with ML-DSA-87 authenticated gRPC:"
 cat ${DIR}/architecture.ascii
 set -e
 
@@ -21,12 +21,19 @@ helm repo update open-telemetry kedify prometheus grafana jetstack
 k3d cluster delete pipelines-tls &> /dev/null
 k3d cluster create pipelines-tls -p "8080:31197@server:0" -p "8081:31196@server:0" -p "8082:31195@server:0"
 
+# Import the binary from this checkout so the chart and its TLS policy match.
+repo_root=$(cd "${DIR}/../.." && pwd)
+docker build -t otel-add-on:pipelines-tls "${repo_root}"
+k3d image import otel-add-on:pipelines-tls --cluster pipelines-tls
+
 # deploy stuff
 kubectl create ns app
 kubectl create ns observability
 kubectl create ns keda
 # cert-manager & trust-manager
-helm upgrade -i --create-namespace -n cert-manager cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.18.2 --set crds.enabled=true
+helm upgrade -i --create-namespace -n cert-manager cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.22.0-alpha.0 \
+  --set crds.enabled=true --set featureGates=MLDSAPrivateKeys=true \
+  --set webhook.featureGates=MLDSAPrivateKeys=true --wait --timeout=10m
 # https://github.com/cert-manager/trust-manager/blob/main/deploy/charts/trust-manager/values.yaml
 helm upgrade -i --create-namespace -n cert-manager trust-manager jetstack/trust-manager \
  --set crds.enabled=true \
@@ -35,12 +42,15 @@ helm upgrade -i --create-namespace -n cert-manager trust-manager jetstack/trust-
  --wait --timeout=10m
 
 # certs
-kubectl apply -f ${DIR}/certs.yaml
+kubectl apply -f "${DIR}/certs.yaml"
+kubectl wait --for=condition=Ready --timeout=300s -n keda certificate/keda-otel-scaler-cert
+kubectl wait --for=condition=Ready --timeout=300s -n observability certificate/router-collector-cert
+kubectl wait --for=condition=Ready --timeout=300s -n app certificate/sidecar-collector-cert
+kubectl wait --for=condition=Synced --timeout=300s bundle/keda-otel-root-ca-bundle
 
 # KEDA
-KEDA_VERSION=$(curl -s https://api.github.com/repos/kedify/charts/releases | jq -r '[.[].tag_name | select(. | startswith("keda/")) | sub("^keda/"; "")] | first')
-KEDA_VERSION=${KEDA_VERSION:-v2.17.1-0}
-helm upgrade -i keda kedify/keda --namespace keda --create-namespace --version ${KEDA_VERSION} \
+helm upgrade -i keda kedify/keda --namespace keda --create-namespace --version v2.21.1-0 \
+  -f "${DIR}/keda-values.yaml" \
   --set certificates.certManager.enabled=true \
   --set certificates.certManager.issuer.generate=true \
   --set certificates.certManager.generateCA=true
@@ -49,9 +59,10 @@ helm upgrade -i --create-namespace -n observability prometheus prometheus-commun
 # grafana
 helm upgrade -i --create-namespace -n observability grafana grafana/grafana -f ${DIR}/grafana-values.yaml
 
-#helm upgrade -i keda-otel-scaler -nkeda oci://ghcr.io/kedify/charts/otel-add-on --version=0.1.6 -f ${DIR}/scaler-pipelines-tls-values.yaml
 # KEDA Scaler & OTel collectors
-helm upgrade -i keda-otel-scaler -nkeda ${DIR}/../../helmchart/otel-add-on -f ${DIR}/scaler-pipelines-tls-values.yaml
+helm dependency build "${repo_root}/helmchart/otel-add-on"
+helm upgrade -i keda-otel-scaler -nkeda "${repo_root}/helmchart/otel-add-on" -f "${DIR}/scaler-pipelines-tls-values.yaml" \
+  --set image.repository=otel-add-on --set image.tag=pipelines-tls --set image.pullPolicy=Never
 
 
 [ "x${SETUP_ONLY}" = "xtrue" ] && exit 0
@@ -82,12 +93,8 @@ kubectl apply -n app -f ${DIR}/workload.yaml
 kubectl rollout status -n observability --timeout=600s deploy/prometheus-server
 
 # SO
-kubectl wait -nkeda --for condition=ready --timeout=300s cert/keda-operator-tls-certificates
-certSecret="-nkeda secret/keda-otel-scaler-cert-secret"
-export _caCertPem=$(kubectl get $(echo $certSecret) -o'go-template={{index .data "ca.crt"}}' | base64 -d | awk '{ print "          " $0 }')
-export _tlsClientKey=$(kubectl get $(echo $certSecret) -o'go-template={{index .data "tls.key"}}' | base64 -d | awk '{ print "          " $0 }')
-export _tlsClientCert=$(kubectl get $(echo $certSecret) -o'go-template={{index .data "tls.crt"}}' | base64 -d | awk '{ print "          " $0 }')
-kubectl apply -f <(cat ${DIR}/so.yaml | envsubst)
+kubectl apply -f "${DIR}/so.yaml"
+kubectl wait -n app --for=condition=Ready --timeout=300s scaledobject/nginx
 
 cat <<USAGE
 🚀
@@ -113,9 +120,8 @@ k get cert -A -owide
 # check how it scales out
 k get hpa -A && k get so -A
 
-# verify SSL works
-kubectl debug -it -n observability $(kubectl get po -nobservability -lapp.kubernetes.io/name=router-collector --no-headers -ocustom-columns=":metadata.name") --image=dockersec/tcpdump --target otc-container -- tcpdump -i any 'port 4317 and (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn)'
-# and you should be able to observe beginnings of SSL handshakes (kill nginx pod to force one)
+# inspect the public scaler certificate (OpenSSL 3.5+)
+kubectl -n keda get secret keda-otel-scaler-cert-secret -o jsonpath='{.data.tls\.crt}' | openssl base64 -d -A | openssl x509 -noout -text | grep 'Signature Algorithm'
 
 # force cert rotations
 cmctl renew -A --all

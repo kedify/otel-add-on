@@ -118,6 +118,9 @@ spec:
               value: {{ .Values.settings.logs.noBanner | quote }}
       {{- end }}
           args:
+            {{- if or .Values.settings.tls.keda.enabled .Values.settings.tls.caFile .Values.settings.tls.certFile .Values.settings.tls.keyFile }}
+            - --tls-profile={{ .Values.settings.tls.profile | default "mlkem1024" }}
+            {{- end }}
             - --zap-log-level={{ .Values.settings.logs.logLvl }}
             - --zap-stacktrace-level={{ .Values.settings.logs.stackTracesLvl }}
           livenessProbe:
