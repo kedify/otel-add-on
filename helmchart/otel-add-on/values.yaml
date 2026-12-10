@@ -475,7 +475,7 @@ otelOperator:
 otelCollector:
   # -- If enabled, the OTel collector sub-chart will be rendered
   enabled: false
-  # -- Valid values are "daemonset", "deployment", "sidecar" and "statefulset"
+  # -- Valid values are "daemonset", "deployment", and "statefulset". For "sidecar" injection, enable otelOperator and its webhooks (see enable-operator-hooks-values.yaml); install cert-manager for the default webhook TLS configuration, or configure an alternative TLS option.
   mode: deployment
   image:
     # -- Container image - OTel collector distribution
