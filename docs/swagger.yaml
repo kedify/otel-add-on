@@ -82,6 +82,63 @@ paths:
       summary: get metrics dump
       tags:
       - metrics
+  /memstore/labels/names:
+    get:
+      parameters:
+      - description: Metric name as returned by /memstore/names
+        in: query
+        name: metric
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              type: string
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List distinct label names on a metric's stored series
+      tags:
+      - metrics
+  /memstore/labels/values:
+    get:
+      parameters:
+      - description: Metric name as returned by /memstore/names
+        in: query
+        name: metric
+        required: true
+        type: string
+      - description: Label name
+        in: query
+        name: label
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              type: string
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List distinct values of one label on a metric's stored series
+      tags:
+      - metrics
   /memstore/names:
     get:
       consumes:

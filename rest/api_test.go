@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 
 	"github.com/kedify/otel-add-on/metric"
@@ -40,6 +41,48 @@ func TestPodReadinessAfterCollectorHook(t *testing.T) {
 	replacement := api{ms: store, readinessMarker: marker}
 	if status(replacement.getPodReadiness) != http.StatusServiceUnavailable {
 		t.Fatal("replacement Pods should require warm metric history from startup")
+	}
+}
+
+func TestStoredMetricLabels(t *testing.T) {
+	const name = "traefik_service_requests_total"
+	store := metric.NewMetricStore(&util.Config{MetricStoreRetentionSeconds: 60})
+	put := func(metricName types.MetricName, labels types.Labels) {
+		store.Put(types.NewMetricEntry{
+			Name: metricName, Labels: labels, MeasurementTime: pcommon.Timestamp(time.Now().Unix()),
+		})
+	}
+	put(name, types.Labels{"code": 200, "method": "GET", "protocol": "http", "service": "podinfo"})
+	put(name, types.Labels{"code": 200, "method": "POST", "protocol": "http", "service": "podinfo", "something": ""})
+	put(name, types.Labels{"code": 302, "method": "GET", "protocol": "http", "service": "myapp", "foobar": "newOne"})
+	put("other_metric", types.Labels{"method": "DELETE", "unrelated": "value"})
+
+	a := api{ms: store}
+	for _, tt := range []struct {
+		handler gin.HandlerFunc
+		path    string
+		status  int
+		want    string
+	}{
+		{a.getLabelNames, "names?metric=" + name, 200, `["code","foobar","method","protocol","service","something"]`},
+		{a.getLabelValues, "values?metric=" + name + "&label=method", 200, `["GET","POST"]`},
+		{a.getLabelValues, "values?metric=" + name + "&label=foobar", 200, `["newOne"]`},
+		{a.getLabelValues, "values?metric=" + name + "&label=something", 200, `[""]`},
+		{a.getLabelValues, "values?metric=" + name + "&label=code", 200, `["200","302"]`},
+		{a.getLabelValues, "values?metric=" + name + "&label=unrelated", 200, `[]`},
+		{a.getLabelNames, "names?metric=unknown", 200, `[]`},
+		{a.getLabelNames, "names", 400, `{"error":"metric is required"}`},
+		{a.getLabelValues, "values?label=method", 400, `{"error":"metric is required"}`},
+		{a.getLabelValues, "values?metric=" + name, 400, `{"error":"label is required"}`},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/memstore/labels/"+tt.path, nil)
+			tt.handler(ctx)
+			require.Equal(t, tt.status, response.Code)
+			require.JSONEq(t, tt.want, response.Body.String())
+		})
 	}
 }
 
