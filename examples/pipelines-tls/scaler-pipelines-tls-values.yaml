@@ -4,8 +4,8 @@ settings:
   logs:
     logLvl: debug
   tls:
-#    caFile: "/etc/ca-certificate/rootCA.crt"
-#    caFile: "/etc/scaler-tls/ca.crt"
+    profile: mldsa87
+    caFile: "/etc/ca-certificate/rootCA.crt"
     certFile: "/etc/scaler-tls/tls.crt"
     keyFile: "/etc/scaler-tls/tls.key"
     keda:
@@ -22,6 +22,8 @@ settings:
 otelOperator:
   enabled: true
   manager:
+    collectorImage:
+      tag: "0.166.0"
     env:
       ENABLE_WEBHOOKS: "true"
   admissionWebhooks:
@@ -48,12 +50,11 @@ otelOperatorCrs:
       otlp:
         endpoint: router-collector.observability.svc:4317
         tls:
-          insecure: false
-#          ca_file: "/etc/ca-certificate/rootCA.crt"
-          ca_file: "/etc/client-tls/ca.crt"
+          min_version: "1.3"
+          curve_preferences: [P384]
+          ca_file: "/etc/ca-certificate/rootCA.crt"
           cert_file: "/etc/client-tls/tls.crt"
           key_file: "/etc/client-tls/tls.key"
-          insecure_skip_verify: true
           reload_interval: 15s
     tls:
       secrets:
@@ -96,8 +97,11 @@ otelOperatorCrs:
             grpc:
               endpoint: 0.0.0.0:4317
               tls:
-#                ca_file: "/etc/ca-certificate/rootCA.crt"
-                ca_file: "/etc/tls/ca.crt"
+                min_version: "1.3"
+                curve_preferences: [P384]
+                client_ca_file: "/etc/ca-certificate/rootCA.crt"
+                # Restart the stock router on CA replacement. Its hot-reload path drops curve_preferences.
+                client_ca_file_reload: false
                 cert_file: "/etc/tls/tls.crt"
                 key_file: "/etc/tls/tls.key"
                 reload_interval: 15s
@@ -107,28 +111,23 @@ otelOperatorCrs:
           send_timestamps: true
           metric_expiration: 180m
           enable_open_metrics: true
-          resource_to_telemetry_conversion:
-            enabled: true
+          resource_constant_labels:
+            included: ["*"]
         prometheusremotewrite:
-          endpoint: "http://prometheus-server.observability.svc/api/v1/write"
+          endpoint: "https://prometheus-server.observability.svc/api/v1/write"
+          tls:
+            min_version: "1.3"
+            ca_file: "/etc/ca-certificate/rootCA.crt"
           external_labels:
             keda_is: great
-          tls:
-            insecure: false
-#            ca_file: "/etc/ca-certificate/rootCA.crt"
-            ca_file: "/etc/tls/ca.crt"
-            cert_file: "/etc/tls/tls.crt"
-            key_file: "/etc/tls/tls.key"
-            reload_interval: 15s
         otlp/keda:
           endpoint: keda-otel-scaler.keda.svc:4317
           tls:
-            insecure: false
-#            ca_file: "/etc/ca-certificate/rootCA.crt"
-            ca_file: "/etc/tls/ca.crt"
+            min_version: "1.3"
+            curve_preferences: [P384]
+            ca_file: "/etc/ca-certificate/rootCA.crt"
             cert_file: "/etc/tls/tls.crt"
             key_file: "/etc/tls/tls.key"
-            insecure_skip_verify: true
             reload_interval: 15s
         debug:
           verbosity: detailed
@@ -150,12 +149,9 @@ otelOperatorCrs:
           limit_mib: 550
           check_interval: 5s
         filter:
-          metrics:
-            include:
-              match_type: strict
-              metric_names:
-                - "nginx.requests"
-                - "nginx.connections_handled"
+          error_mode: propagate
+          metric_conditions:
+            - metric.name != "nginx.requests" and metric.name != "nginx.connections_handled"
 
       extensions:
         zpages:

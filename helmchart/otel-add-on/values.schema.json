@@ -28,6 +28,12 @@
     "settings": {
       "type": "object",
       "properties": {
+        "tls": {
+          "type": "object",
+          "properties": {
+            "profile": { "type": "string", "enum": ["mlkem1024", "mldsa87", "compatible"] }
+          }
+        },
         "ha": {
           "type": "object",
           "properties": {

@@ -3,6 +3,8 @@
 
 settings:
   tls:
+    # This demo uses the older Collector and certificates from make test-certs.
+    profile: compatible
     caFile: "/etc/ca-certificate/rootCA.crt"
     certFile: "/etc/server-tls/tls.crt"
     keyFile: "/etc/server-tls/tls.key"

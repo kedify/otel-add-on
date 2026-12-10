@@ -209,8 +209,9 @@ k apply -f examples/so.yaml
 
 ### Advanced setups
 
-Check some prepared examples in the [`./examples`](./examples) directory and also check the `dev.Makefile` if you want to
-set up mTLS between a collector and this scaler. 
+The [TLS pipeline example](./examples/pipelines-tls/) uses ML-DSA-87 certificates and mutual TLS on both OTLP hops.
+TLS-enabled scaler listeners default to ML-KEM-1024 key exchange. See the [chart's TLS profiles](./helmchart/otel-add-on/README.md#tls-profiles) for peer requirements and upgrade options.
+The `dev.Makefile` TLS demos use the compatibility profile with their existing certificates and Collector versions.
 
 For an AWS integration, see the runnable
 [CloudWatch Metric Streams example](./examples/cloudwatch-metric-stream/README.md), which scales an EKS workload from an

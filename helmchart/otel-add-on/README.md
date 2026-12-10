@@ -2,7 +2,7 @@
 
 # otel-add-on
 
-![Version: v0.1.5](https://img.shields.io/badge/Version-v0.1.5-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: v0.1.5](https://img.shields.io/badge/AppVersion-v0.1.5-informational?style=flat-square)
+![Version: v0.1.6](https://img.shields.io/badge/Version-v0.1.6-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: v0.1.6](https://img.shields.io/badge/AppVersion-v0.1.6-informational?style=flat-square)
 
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/otel-add-on)](https://artifacthub.io/packages/search?repo=otel-add-on)
 
@@ -143,6 +143,18 @@ You can use the `alternate{Receivers,Exporters,Processors,Extensions,Pipelines}`
 tweak the OTel collector config. This has the benefit that it will also enable it under the `.service.pipelines` option so there is no need to
 repeat yourself. However, if you want to provide the full OTel collector configuration, you can do that by putting it under `alternateOtelConfig` (again CR level or default template).
 When `alternateOtelConfig` is set, all the `alternate{Receivers,Exporters,Processors,Extensions,Pipelines}` are ignored.
+
+## TLS profiles
+
+When enabling TLS on either scaler gRPC listener, choose a profile supported by its peers. The same profile applies to both listeners. Installations without TLS credentials use the existing plaintext transport.
+
+| `settings.tls.profile` | Requirement |
+| --- | --- |
+| `mlkem1024` (default) | TLS 1.3 with standalone ML-KEM-1024 or SecP384r1MLKEM1024. Existing signing certificates can be used. Clients must offer a matching group. |
+| `mldsa87` | TLS 1.3 and ML-DSA-87 server certificates, including supplied intermediates. OTLP mutual TLS also requires a verified ML-DSA-87 client chain. ECDHE P-384 is available alongside the two ML-KEM groups. Use a dedicated ML-DSA-87 root and enable server-name verification on clients. |
+| `compatible` | Go and gRPC TLS defaults for existing peers. Classical key exchange and certificates are permitted. |
+
+TLS-enabled upgrades require a matching scaler image. The chart passes the profile as a startup argument so an older binary fails visibly. Stock Collector images that cannot offer either ML-KEM-1024 group can use the [ML-DSA example](../../examples/pipelines-tls/) with compatible certificates, or set `compatible` while migrating. The profiles cover the scaler's OTLP and KEDA listeners. REST and internal metrics use HTTP.
 
 ## High availability
 
@@ -310,7 +322,7 @@ first sweep after the timeout, so it can take up to one additional minute.
           </tr>
           <tr>
                <td id="settings--ha--enabled">
-<a href="./values.yaml#L19">settings<br/>.ha<br/>.enabled</a><br/>
+<a href="./values.yaml#L19">settings.ha.enabled</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -326,7 +338,7 @@ false
           </tr>
           <tr>
                <td id="settings--ha--replicas">
-<a href="./values.yaml#L21">settings<br/>.ha<br/>.replicas</a><br/>
+<a href="./values.yaml#L21">settings.ha.replicas</a><br/>
 
 (Type: int)</td>
                <td>
@@ -342,7 +354,7 @@ false
           </tr>
           <tr>
                <td id="settings--ha--warmupSeconds">
-<a href="./values.yaml#L23">settings<br/>.ha<br/>.warmupSeconds</a><br/>
+<a href="./values.yaml#L23">settings.ha.warmupSeconds</a><br/>
 
 (Type: int)</td>
                <td>
@@ -613,8 +625,24 @@ false
                </td>
           </tr>
           <tr>
+               <td id="settings--tls--profile">
+<a href="./values.yaml#L84">settings.tls.profile</a><br/>
+
+(Type: string)</td>
+               <td>
+               Policy for both TLS-enabled scaler gRPC listeners. mlkem1024 requires TLS 1.3 with standalone ML-KEM-1024 or the P-384 hybrid (Go 1.26+ for the hybrid). mldsa87 requires ML-DSA-87 identities and also permits P-384 key exchange. compatible uses the Go/gRPC defaults for older peers.
+               </td>
+               <td>
+                    <div style="max-width: 200px;">
+<pre lang="json">
+"mlkem1024"
+</pre>
+</div>
+               </td>
+          </tr>
+          <tr>
                <td id="settings--tls--caFile">
-<a href="./values.yaml#L84">settings.tls.caFile</a><br/>
+<a href="./values.yaml#L86">settings.tls.caFile</a><br/>
 
 (Type: optional)</td>
                <td>
@@ -630,7 +658,7 @@ false
           </tr>
           <tr>
                <td id="settings--tls--certFile">
-<a href="./values.yaml#L86">settings.tls.certFile</a><br/>
+<a href="./values.yaml#L88">settings.tls.certFile</a><br/>
 
 (Type: optional)</td>
                <td>
@@ -646,7 +674,7 @@ false
           </tr>
           <tr>
                <td id="settings--tls--keyFile">
-<a href="./values.yaml#L88">settings.tls.keyFile</a><br/>
+<a href="./values.yaml#L90">settings.tls.keyFile</a><br/>
 
 (Type: optional)</td>
                <td>
@@ -662,11 +690,11 @@ false
           </tr>
           <tr>
                <td id="settings--tls--reloadInterval">
-<a href="./values.yaml#L91">settings.tls.reloadInterval</a><br/>
+<a href="./values.yaml#L93">settings.tls.reloadInterval</a><br/>
 
 (Type: optional)</td>
                <td>
-               specifies the duration after which the certificates will be reloaded. This is useful when using the CertManager for rotating the certs mounted as Secrets.
+               interval for reloading the OTLP and KEDA server certificates on new TLS connections. This is useful when using the CertManager for rotating the certs mounted as Secrets.
                </td>
                <td>
                     <div style="max-width: 200px;">
@@ -678,7 +706,7 @@ false
           </tr>
           <tr>
                <td id="settings--tls--keda--certFile">
-<a href="./values.yaml#L95">settings.tls.keda.certFile</a><br/>
+<a href="./values.yaml#L97">settings.tls.keda.certFile</a><br/>
 
 (Type: optional)</td>
                <td>
@@ -694,7 +722,7 @@ false
           </tr>
           <tr>
                <td id="settings--tls--keda--keyFile">
-<a href="./values.yaml#L97">settings.tls.keda.keyFile</a><br/>
+<a href="./values.yaml#L99">settings.tls.keda.keyFile</a><br/>
 
 (Type: optional)</td>
                <td>
@@ -710,7 +738,7 @@ false
           </tr>
           <tr>
                <td id="settings--tls--secrets">
-<a href="./values.yaml#L100">settings.tls.secrets</a><br/>
+<a href="./values.yaml#L102">settings.tls.secrets</a><br/>
 
 (Type: optional)</td>
                <td>
@@ -726,7 +754,7 @@ false
           </tr>
           <tr>
                <td id="deploymentStrategy">
-<a href="./values.yaml#L107">deploymentStrategy</a><br/>
+<a href="./values.yaml#L109">deploymentStrategy</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy">strategy</a>)</td>
                <td>
@@ -742,7 +770,7 @@ false
           </tr>
           <tr>
                <td id="deployScaler">
-<a href="./values.yaml#L110">deployScaler</a><br/>
+<a href="./values.yaml#L112">deployScaler</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -758,7 +786,7 @@ true
           </tr>
           <tr>
                <td id="validatingAdmissionPolicy--enabled">
-<a href="./values.yaml#L114">validatingAdmissionPolicy<br/>.enabled</a><br/>
+<a href="./values.yaml#L116">validatingAdmissionPolicy<br/>.enabled</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -774,7 +802,7 @@ false
           </tr>
           <tr>
                <td id="asciiArt">
-<a href="./values.yaml#L118">asciiArt</a><br/>
+<a href="./values.yaml#L120">asciiArt</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -790,7 +818,7 @@ true
           </tr>
           <tr>
                <td id="imagePullSecrets">
-<a href="./values.yaml#L121">imagePullSecrets</a><br/>
+<a href="./values.yaml#L123">imagePullSecrets</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/containers/images/#specifying-imagepullsecrets-on-a-pod">specifying-imagepullsecrets-on-a-pod</a>)</td>
                <td>
@@ -806,7 +834,7 @@ true
           </tr>
           <tr>
                <td id="serviceAccount--create">
-<a href="./values.yaml#L127">serviceAccount.create</a><br/>
+<a href="./values.yaml#L129">serviceAccount.create</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -822,7 +850,7 @@ true
           </tr>
           <tr>
                <td id="serviceAccount--annotations">
-<a href="./values.yaml#L130">serviceAccount.annotations</a><br/>
+<a href="./values.yaml#L132">serviceAccount.annotations</a><br/>
 
 (Type: object)</td>
                <td>
@@ -838,7 +866,7 @@ true
           </tr>
           <tr>
                <td id="serviceAccount--name">
-<a href="./values.yaml#L132">serviceAccount.name</a><br/>
+<a href="./values.yaml#L134">serviceAccount.name</a><br/>
 
 (Type: string)</td>
                <td>
@@ -854,7 +882,7 @@ true
           </tr>
           <tr>
                <td id="podAnnotations">
-<a href="./values.yaml#L135">podAnnotations</a><br/>
+<a href="./values.yaml#L137">podAnnotations</a><br/>
 
 (Type: object)</td>
                <td>
@@ -870,7 +898,7 @@ true
           </tr>
           <tr>
                <td id="podLabels">
-<a href="./values.yaml#L138">podLabels</a><br/>
+<a href="./values.yaml#L140">podLabels</a><br/>
 
 (Type: object)</td>
                <td>
@@ -886,7 +914,7 @@ true
           </tr>
           <tr>
                <td id="podSecurityContext">
-<a href="./values.yaml#L141">podSecurityContext</a><br/>
+<a href="./values.yaml#L143">podSecurityContext</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/security/pod-security-standards">pod-security-standards</a>)</td>
                <td>
@@ -902,7 +930,7 @@ true
           </tr>
           <tr>
                <td id="securityContext">
-<a href="./values.yaml#L145">securityContext</a><br/>
+<a href="./values.yaml#L147">securityContext</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/security/pod-security-standards">pod-security-standards</a>)</td>
                <td>
@@ -924,7 +952,7 @@ runAsUser: 1000
           </tr>
           <tr>
                <td id="service--type">
-<a href="./values.yaml#L155">service.type</a><br/>
+<a href="./values.yaml#L157">service.type</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types">publishing-services-service-types</a>)</td>
                <td>
@@ -940,7 +968,7 @@ runAsUser: 1000
           </tr>
           <tr>
                <td id="service--otlpReceiverPort">
-<a href="./values.yaml#L157">service.otlpReceiverPort</a><br/>
+<a href="./values.yaml#L159">service.otlpReceiverPort</a><br/>
 
 (Type: int)</td>
                <td>
@@ -956,7 +984,7 @@ runAsUser: 1000
           </tr>
           <tr>
                <td id="service--kedaExternalScalerPort">
-<a href="./values.yaml#L159">service.kedaExternalScalerPort</a><br/>
+<a href="./values.yaml#L161">service.kedaExternalScalerPort</a><br/>
 
 (Type: int)</td>
                <td>
@@ -972,7 +1000,7 @@ runAsUser: 1000
           </tr>
           <tr>
                <td id="service--name">
-<a href="./values.yaml#L162">service.name</a><br/>
+<a href="./values.yaml#L164">service.name</a><br/>
 
 (Type: string)</td>
                <td>
@@ -988,7 +1016,7 @@ runAsUser: 1000
           </tr>
           <tr>
                <td id="resources">
-<a href="./values.yaml#L166">resources</a><br/>
+<a href="./values.yaml#L168">resources</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers">manage-resources-containers</a>)</td>
                <td>
@@ -1010,7 +1038,7 @@ requests:
           </tr>
           <tr>
                <td id="nodeSelector">
-<a href="./values.yaml#L186">nodeSelector</a><br/>
+<a href="./values.yaml#L188">nodeSelector</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#nodeselector">nodeselector</a>)</td>
                <td>
@@ -1026,7 +1054,7 @@ requests:
           </tr>
           <tr>
                <td id="tolerations">
-<a href="./values.yaml#L189">tolerations</a><br/>
+<a href="./values.yaml#L191">tolerations</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration">taint-and-toleration</a>)</td>
                <td>
@@ -1042,7 +1070,7 @@ requests:
           </tr>
           <tr>
                <td id="affinity">
-<a href="./values.yaml#L192">affinity</a><br/>
+<a href="./values.yaml#L194">affinity</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#affinity-and-anti-affinity">affinity-and-anti-affinity</a>)</td>
                <td>
@@ -1058,7 +1086,7 @@ requests:
           </tr>
           <tr>
                <td id="kubectlImage">
-<a href="./values.yaml#L196">kubectlImage</a><br/>
+<a href="./values.yaml#L198">kubectlImage</a><br/>
 
 (Type: yaml)</td>
                <td>
@@ -1078,7 +1106,7 @@ pullSecrets: []
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate">
-<a href="./values.yaml#L300">otelOperatorCrDefaultTemplate</a><br/>
+<a href="./values.yaml#L302">otelOperatorCrDefaultTemplate</a><br/>
 
 (Type: raw)</td>
                <td>
@@ -1188,7 +1216,7 @@ graph TD;
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--debug">
-<a href="./values.yaml#L302">otelOperatorCrDefaultTemplate<br/>.debug</a><br/>
+<a href="./values.yaml#L304">otelOperatorCrDefaultTemplate<br/>.debug</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -1204,7 +1232,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--mode">
-<a href="./values.yaml#L306">otelOperatorCrDefaultTemplate<br/>.mode</a><br/>
+<a href="./values.yaml#L308">otelOperatorCrDefaultTemplate<br/>.mode</a><br/>
 
 (Type: string)</td>
                <td>
@@ -1220,7 +1248,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--targetAllocatorEnabled">
-<a href="./values.yaml#L309">otelOperatorCrDefaultTemplate<br/>.targetAllocatorEnabled</a><br/>
+<a href="./values.yaml#L311">otelOperatorCrDefaultTemplate<br/>.targetAllocatorEnabled</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -1236,7 +1264,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--targetAllocatorClusterRoles">
-<a href="./values.yaml#L311">otelOperatorCrDefaultTemplate<br/>.targetAllocatorClusterRoles</a><br/>
+<a href="./values.yaml#L313">otelOperatorCrDefaultTemplate<br/>.targetAllocatorClusterRoles</a><br/>
 
 (Type: list)</td>
                <td>
@@ -1255,7 +1283,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--targetAllocator--prometheusCR--serviceMonitorSelector">
-<a href="./values.yaml#L320">otelOperatorCrDefaultTemplate<br/>.targetAllocator<br/>.prometheusCR<br/>.serviceMonitorSelector</a><br/>
+<a href="./values.yaml#L322">otelOperatorCrDefaultTemplate<br/>.targetAllocator<br/>.prometheusCR<br/>.serviceMonitorSelector</a><br/>
 
 (Type: object)</td>
                <td>
@@ -1271,7 +1299,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--targetAllocator--prometheusCR--podMonitorSelector">
-<a href="./values.yaml#L324">otelOperatorCrDefaultTemplate<br/>.targetAllocator<br/>.prometheusCR<br/>.podMonitorSelector</a><br/>
+<a href="./values.yaml#L326">otelOperatorCrDefaultTemplate<br/>.targetAllocator<br/>.prometheusCR<br/>.podMonitorSelector</a><br/>
 
 (Type: object)</td>
                <td>
@@ -1287,7 +1315,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--tls">
-<a href="./values.yaml#L336">otelOperatorCrDefaultTemplate<br/>.tls</a><br/>
+<a href="./values.yaml#L338">otelOperatorCrDefaultTemplate<br/>.tls</a><br/>
 
 (Type: object)</td>
                <td>
@@ -1303,7 +1331,7 @@ false
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--resources">
-<a href="./values.yaml#L364">otelOperatorCrDefaultTemplate<br/>.resources</a><br/>
+<a href="./values.yaml#L366">otelOperatorCrDefaultTemplate<br/>.resources</a><br/>
 <br/>
 (Type: <a target="_blank" href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers">manage-resources-containers</a>)</td>
                <td>
@@ -1325,7 +1353,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--alternateOtelConfig">
-<a href="./values.yaml#L373">otelOperatorCrDefaultTemplate<br/>.alternateOtelConfig</a><br/>
+<a href="./values.yaml#L375">otelOperatorCrDefaultTemplate<br/>.alternateOtelConfig</a><br/>
 
 (Type: object)</td>
                <td>
@@ -1341,7 +1369,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--prometheusScrapeConfigs">
-<a href="./values.yaml#L377">otelOperatorCrDefaultTemplate<br/>.prometheusScrapeConfigs</a><br/>
+<a href="./values.yaml#L379">otelOperatorCrDefaultTemplate<br/>.prometheusScrapeConfigs</a><br/>
 
 (Type: list)</td>
                <td>
@@ -1369,7 +1397,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--alternateReceivers">
-<a href="./values.yaml#L383">otelOperatorCrDefaultTemplate<br/>.alternateReceivers</a><br/>
+<a href="./values.yaml#L385">otelOperatorCrDefaultTemplate<br/>.alternateReceivers</a><br/>
 
 (Type: object)</td>
                <td>
@@ -1385,7 +1413,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrDefaultTemplate--includeMetrics">
-<a href="./values.yaml#L387">otelOperatorCrDefaultTemplate<br/>.includeMetrics</a><br/>
+<a href="./values.yaml#L389">otelOperatorCrDefaultTemplate<br/>.includeMetrics</a><br/>
 
 (Type: list)</td>
                <td>
@@ -1401,7 +1429,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrs">
-<a href="./values.yaml#L438">otelOperatorCrs</a><br/>
+<a href="./values.yaml#L440">otelOperatorCrs</a><br/>
 
 (Type: yaml)</td>
                <td>
@@ -1427,7 +1455,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrs[0]">
-<a href="./values.yaml#L440">otelOperatorCrs[0]</a><br/>
+<a href="./values.yaml#L442">otelOperatorCrs[0]</a><br/>
 
 (Type: object)</td>
                <td>
@@ -1447,7 +1475,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrs[0]--name">
-<a href="./values.yaml#L442">otelOperatorCrs[0].name</a><br/>
+<a href="./values.yaml#L444">otelOperatorCrs[0].name</a><br/>
 
 (Type: string)</td>
                <td>
@@ -1463,7 +1491,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperatorCrs[0]--namespace">
-<a href="./values.yaml#L444">otelOperatorCrs[0].namespace</a><br/>
+<a href="./values.yaml#L446">otelOperatorCrs[0].namespace</a><br/>
 
 (Type: string)</td>
                <td>
@@ -1479,7 +1507,7 @@ requests:
           </tr>
           <tr>
                <td id="otelOperator">
-<a href="./values.yaml#L455">otelOperator</a><br/>
+<a href="./values.yaml#L457">otelOperator</a><br/>
 
 (Type: yaml)</td>
                <td>
@@ -1507,7 +1535,7 @@ admissionWebhooks:
           </tr>
           <tr>
                <td id="otelCollector">
-<a href="./values.yaml#L473">otelCollector</a><br/>
+<a href="./values.yaml#L475">otelCollector</a><br/>
 
 (Type: yaml)</td>
                <td>
@@ -1575,7 +1603,7 @@ alternateConfig:
           </tr>
           <tr>
                <td id="otelCollector--enabled">
-<a href="./values.yaml#L475">otelCollector.enabled</a><br/>
+<a href="./values.yaml#L477">otelCollector.enabled</a><br/>
 
 (Type: bool)</td>
                <td>
@@ -1591,7 +1619,7 @@ false
           </tr>
           <tr>
                <td id="otelCollector--mode">
-<a href="./values.yaml#L477">otelCollector.mode</a><br/>
+<a href="./values.yaml#L479">otelCollector.mode</a><br/>
 
 (Type: string)</td>
                <td>
@@ -1607,7 +1635,7 @@ false
           </tr>
           <tr>
                <td id="otelCollector--alternateConfig">
-<a href="./values.yaml#L492">otelCollector.alternateConfig</a><br/>
+<a href="./values.yaml#L494">otelCollector.alternateConfig</a><br/>
 
 (Type: yaml)</td>
                <td>

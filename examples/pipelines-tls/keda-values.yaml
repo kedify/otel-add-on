@@ -1,0 +1,18 @@
+# KEDA augments its system roots with the CA from TriggerAuthentication. Limit
+# this demo operator's system trust to the same public ML-DSA bundle.
+operator:
+  env:
+    - name: SSL_CERT_FILE
+      value: /etc/scaler-ca/rootCA.crt
+    - name: SSL_CERT_DIR
+      value: /etc/scaler-ca
+volumes:
+  keda:
+    extraVolumes:
+      - name: scaler-ca
+        secret:
+          secretName: keda-otel-root-ca-bundle
+    extraVolumeMounts:
+      - name: scaler-ca
+        mountPath: /etc/scaler-ca
+        readOnly: true

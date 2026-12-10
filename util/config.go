@@ -33,6 +33,7 @@ type Config struct {
 	GCStaleAfterMinutes         int     `envconfig:"GC_STALE_AFTER_MINUTES" default:"10"`
 
 	// TLS
+	TLSProfile         string        `envconfig:"TLS_PROFILE" default:"mlkem1024"`
 	TLSCaFile          string        `envconfig:"OTLP_TLS_CA_FILE" default:""`
 	TLSCertFile        string        `envconfig:"OTLP_TLS_CERT_FILE" default:""`
 	TLSKeyFile         string        `envconfig:"OTLP_TLS_KEY_FILE" default:""`

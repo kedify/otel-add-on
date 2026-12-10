@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -16,13 +17,11 @@ import (
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/config/configgrpc"
 	"go.opentelemetry.io/collector/config/confignet"
-	"go.opentelemetry.io/collector/config/configtls"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	rec "go.opentelemetry.io/collector/receiver"
 	"go.opentelemetry.io/collector/receiver/otlpreceiver"
 	"golang.org/x/sync/errgroup"
-	"google.golang.org/grpc/credentials"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -37,6 +36,7 @@ import (
 	"github.com/kedify/otel-add-on/util"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/reflection"
 )
 
@@ -47,6 +47,7 @@ var (
 
 func main() {
 	cfg := util.MustParseConfig()
+	flag.StringVar(&cfg.TLSProfile, "tls-profile", cfg.TLSProfile, "TLS profile for the scaler gRPC listeners (mlkem1024, mldsa87, compatible)")
 	otlpReceiverPort := cfg.OTLPReceiverPort
 
 	lvl := util.SetupLog(cfg.NoColor)
@@ -62,6 +63,11 @@ func main() {
 	}
 
 	ctx := util.ContextWithLogger(ctrl.SetupSignalHandler(), setupLog)
+	otlpCreds, kedaCreds, err := cfg.GRPCCredentials(ctx)
+	if err != nil {
+		setupLog.Error(err, "invalid gRPC TLS configuration", "profile", cfg.TLSProfile)
+		os.Exit(1)
+	}
 	eg, ctx := errgroup.WithContext(ctx)
 	ms := metric.NewMetricStore(cfg)
 	mp := metric.NewParser()
@@ -82,16 +88,15 @@ func main() {
 		}
 		startRestServer(eg, cfg, info, ms)
 
-		tlsSettings := makeTlsSettings(cfg)
-		if e = startReceiver(ctx, otlpReceiverPort, tlsSettings, ms); !util.IsIgnoredErr(e) {
+		if e = startReceiver(ctx, otlpReceiverPort, otlpCreds, ms); !util.IsIgnoredErr(e) {
 			setupLog.Error(e, "gRPC server failed (OTLP receiver)")
 			return e
 		}
-		if tlsSettings != nil {
-			setupLog.Info("🔒 TLS for gRPC server enabled (OTLP receiver)", "tlsSettings", tlsSettings)
+		if otlpCreds != nil {
+			setupLog.Info("TLS enabled for OTLP gRPC", "profile", cfg.TLSProfile)
 		}
 
-		if e = startKEDAGrpcServer(ctx, ctrl.Log, ms, mp, cfg); !util.IsIgnoredErr(e) {
+		if e = startKEDAGrpcServer(ctx, ctrl.Log, ms, mp, cfg, kedaCreds); !util.IsIgnoredErr(e) {
 			setupLog.Error(e, "gRPC server failed (KEDA external scaler)")
 			return e
 		}
@@ -105,22 +110,6 @@ func main() {
 	}
 
 	setupLog.Info("Bye!")
-}
-
-func makeTlsSettings(cfg *util.Config) *configtls.ServerConfig {
-	if len(cfg.TLSCaFile) == 0 && (len(cfg.TLSCertFile) == 0 || len(cfg.TLSKeyFile) == 0) {
-		return nil
-	}
-	return &configtls.ServerConfig{
-		Config: configtls.Config{
-			CAFile:         cfg.TLSCaFile,
-			CertFile:       cfg.TLSCertFile,
-			KeyFile:        cfg.TLSKeyFile,
-			ReloadInterval: cfg.CertReloadInterval,
-		},
-		ClientCAFile:       cfg.TLSCaFile,
-		ReloadClientCAFile: true,
-	}
 }
 
 func startRestServer(eg *errgroup.Group, cfg *util.Config, info prometheus.Labels, ms types.MemStore) {
@@ -161,7 +150,7 @@ func startInternalMetricsServer(ctx context.Context, cfg *util.Config) (promethe
 	return info, nil
 }
 
-func startReceiver(ctx context.Context, otlpReceiverPort int, tlsSettings *configtls.ServerConfig, ms types.MemStore) error {
+func startReceiver(ctx context.Context, otlpReceiverPort int, creds credentials.TransportCredentials, ms types.MemStore) error {
 	addr := fmt.Sprintf("0.0.0.0:%d", otlpReceiverPort)
 	setupLog.Info("starting the gRPC server for OTLP receiver", "address", addr)
 	conf := &otlpreceiver.Config{
@@ -175,15 +164,16 @@ func startReceiver(ctx context.Context, otlpReceiverPort int, tlsSettings *confi
 			},
 		},
 	}
-	if tlsSettings != nil {
-		conf.GRPC.TLSSetting = tlsSettings
+	var opts []configgrpc.ToServerOption
+	if creds != nil {
+		opts = append(opts, configgrpc.WithGrpcServerOption(grpc.Creds(creds)))
 	}
 	settings := &rec.Settings{
 		ID:                component.MustNewIDWithName("id", "otlp-receiver"),
 		BuildInfo:         component.NewDefaultBuildInfo(),
 		TelemetrySettings: componenttest.NewNopTelemetrySettings(),
 	}
-	r, e := receiver.NewOtlpReceiver(conf, settings, ms, isDebug)
+	r, e := receiver.NewOtlpReceiver(conf, settings, ms, isDebug, opts...)
 	if e != nil {
 		setupLog.Error(e, "failed to create new OTLP receiver")
 		return e
@@ -204,16 +194,17 @@ func startKEDAGrpcServer(
 	ms types.MemStore,
 	mp types.Parser,
 	cfg *util.Config,
+	creds credentials.TransportCredentials,
 ) error {
 	if !cfg.HAEnabled {
-		return serveKEDAGrpcServer(ctx, lggr, ms, mp, cfg)
+		return serveKEDAGrpcServer(ctx, lggr, ms, mp, cfg, creds)
 	}
 	store, ok := ms.(interface{ ListenerReady() error })
 	if !ok {
 		return fmt.Errorf("HA requires a metric store with readiness support")
 	}
 	return runHAQueryServer(ctx, store.ListenerReady, func(serverCtx context.Context) error {
-		return serveKEDAGrpcServer(serverCtx, lggr, ms, mp, cfg)
+		return serveKEDAGrpcServer(serverCtx, lggr, ms, mp, cfg, creds)
 	})
 }
 
@@ -268,26 +259,18 @@ func serveKEDAGrpcServer(
 	ms types.MemStore,
 	mp types.Parser,
 	cfg *util.Config,
+	creds credentials.TransportCredentials,
 ) error {
 	kedaExternalScalerAddr := fmt.Sprintf("0.0.0.0:%d", cfg.KedaExternalScalerPort)
 	setupLog.Info("starting the gRPC server for KEDA scaler", "address", kedaExternalScalerAddr)
+	var serverOpts []grpc.ServerOption
+	if creds != nil {
+		serverOpts = append(serverOpts, grpc.Creds(creds))
+		setupLog.Info("TLS enabled for KEDA gRPC", "profile", cfg.TLSProfile)
+	}
 	lis, err := net.Listen("tcp", kedaExternalScalerAddr)
 	if err != nil {
 		return err
-	}
-
-	var serverOpts []grpc.ServerOption
-	if cfg.TLSKedaComm {
-		if cfg.TLSKedaCertFile != "" && cfg.TLSKedaKeyFile != "" {
-			creds, e := credentials.NewServerTLSFromFile(cfg.TLSKedaCertFile, cfg.TLSKedaKeyFile)
-			if e != nil {
-				setupLog.Error(e, "failed to get certificates")
-				os.Exit(1)
-			}
-			setupLog.Info("🔒 TLS for gRPC server enabled (KEDA scaler <-> KEDA comm)", "cert", cfg.TLSKedaCertFile, "key", cfg.TLSKedaKeyFile)
-			setupLog.Info("🔒 caveat: ^ these are not being actively watched and automatically reloaded")
-			serverOpts = append(serverOpts, grpc.Creds(creds))
-		}
 	}
 
 	grpcServer := grpc.NewServer(serverOpts...)
