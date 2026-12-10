@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	swaggerfiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
+	"k8s.io/apimachinery/pkg/util/sets"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/kedify/otel-add-on/docs"
@@ -67,6 +68,8 @@ func Init(cfg *util.Config, info prometheus.Labels, ms types.MemStore, isDebug b
 	})
 	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerfiles.Handler))
 	router.GET("/memstore/names", a.getMetricNames)
+	router.GET("/memstore/labels/names", a.getLabelNames)
+	router.GET("/memstore/labels/values", a.getLabelValues)
 	router.GET("/memstore/data", a.getMetricData)
 	router.POST("/memstore/query", a.query)
 	router.POST("/memstore/reset", a.reset)
@@ -180,6 +183,60 @@ func (a api) getMetricNamesInternal() []string {
 	})
 
 	return metricNames
+}
+
+// @Summary List distinct label names on a metric's stored series
+// @Tags metrics
+// @Produce json
+// @Param metric query string true "Metric name as returned by /memstore/names"
+// @Success 200 {array} string
+// @Failure 400 {object} map[string]string
+// @Router /memstore/labels/names [get]
+func (a api) getLabelNames(c *gin.Context) {
+	a.writeMetricLabels(c, func(labels types.Labels, names sets.Set[string]) {
+		for name := range labels {
+			names.Insert(name)
+		}
+	})
+}
+
+// @Summary List distinct values of one label on a metric's stored series
+// @Tags metrics
+// @Produce json
+// @Param metric query string true "Metric name as returned by /memstore/names"
+// @Param label query string true "Label name"
+// @Success 200 {array} string
+// @Failure 400 {object} map[string]string
+// @Router /memstore/labels/values [get]
+func (a api) getLabelValues(c *gin.Context) {
+	label := c.Query("label")
+	if label == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "label is required"})
+		return
+	}
+	a.writeMetricLabels(c, func(labels types.Labels, values sets.Set[string]) {
+		if value, ok := labels[label]; ok {
+			values.Insert(fmt.Sprint(value))
+		}
+	})
+}
+
+func (a api) writeMetricLabels(c *gin.Context, collect func(types.Labels, sets.Set[string])) {
+	name := c.Query("metric")
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "metric is required"})
+		return
+	}
+	result := sets.New[string]()
+	if store := a.ms.GetStore(); store != nil {
+		if series, ok := store.Load(name); ok {
+			series.Range(func(_ types.LabelsHash, data *types.MetricData) bool {
+				collect(data.Labels, result)
+				return true
+			})
+		}
+	}
+	c.JSON(http.StatusOK, sets.List(result))
 }
 
 // @BasePath /
