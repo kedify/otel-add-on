@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -136,26 +137,32 @@ func testIdentity(t *testing.T, key crypto.Signer, serial int64) ([]byte, []byte
 }
 
 func testHandshake(server credentials.TransportCredentials, client *tls.Config) (tls.ConnectionState, error) {
+	closeSocket := func(socket io.Closer) { _ = socket.Close() }
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return tls.ConnectionState{}, err
 	}
-	defer listener.Close()
+	defer closeSocket(listener)
 	right, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		return tls.ConnectionState{}, err
 	}
-	defer right.Close()
+	defer closeSocket(right)
+	deadline := time.Now().Add(5 * time.Second)
+	if err := right.SetDeadline(deadline); err != nil {
+		return tls.ConnectionState{}, err
+	}
 	left, err := listener.Accept()
 	if err != nil {
 		return tls.ConnectionState{}, err
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	left.SetDeadline(deadline)
-	right.SetDeadline(deadline)
+	if err := left.SetDeadline(deadline); err != nil {
+		closeSocket(left)
+		return tls.ConnectionState{}, err
+	}
 	done := make(chan error, 1)
 	go func() {
-		defer left.Close()
+		defer closeSocket(left)
 		_, _, err := server.ServerHandshake(left)
 		done <- err
 	}()
