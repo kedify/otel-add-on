@@ -7,8 +7,6 @@ otelCollector:
   mode: deployment
   replicaCount: 1
   fullnameOverride: otelcol
-  image:
-    tag: 0.132.4
   clusterRole:
     create: true
     rules:

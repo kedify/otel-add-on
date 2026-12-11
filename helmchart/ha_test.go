@@ -18,7 +18,11 @@ func TestHAChart(t *testing.T) {
 	if err != nil {
 		t.Skip("Helm is required for chart rendering tests")
 	}
-	if _, err := os.Stat("otel-add-on/charts/opentelemetry-collector-0.131.0.tgz"); err != nil {
+	archives, err := filepath.Glob("otel-add-on/charts/opentelemetry-collector-*.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archives) == 0 {
 		t.Skip("run helm dependency build helmchart/otel-add-on before chart rendering tests")
 	}
 	render := func(t *testing.T, values string, extra ...string) ([]map[string]any, []byte) {
@@ -163,7 +167,9 @@ func TestHAChart(t *testing.T) {
 				case "ConfigMap":
 					data, _ := object["data"].(map[string]any)
 					var config map[string]any
+					exporterPrefix := "otlp/"
 					if relay, ok := data["relay"]; ok {
+						exporterPrefix = "otlp_grpc/"
 						if err := yaml.Unmarshal([]byte(relay.(string)), &config); err != nil {
 							t.Fatal(err)
 						}
@@ -182,7 +188,7 @@ func TestHAChart(t *testing.T) {
 						if name == "debug" {
 							continue
 						}
-						if !strings.HasPrefix(name, "otlp/") {
+						if !strings.HasPrefix(name, exporterPrefix) {
 							t.Fatalf("invalid exporter component ID: %s", name)
 						}
 						exporter := raw.(map[string]any)
