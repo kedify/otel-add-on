@@ -10,7 +10,7 @@ icon: https://raw.githubusercontent.com/kedacore/keda/main/images/keda-logo-500x
 dependencies:
   - name: opentelemetry-collector
     repository: https://open-telemetry.github.io/opentelemetry-helm-charts
-    version: 0.131.0
+    version: 0.184.3
     condition: opentelemetry-collector.enabled,otelCollector.enabled
     alias: otelCollector
   - name: opentelemetry-operator
