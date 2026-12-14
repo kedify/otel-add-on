@@ -146,7 +146,6 @@ var _ = Describe("Helm chart:", Ordered, func() {
 					}()
 					time.Sleep(1 * time.Second)
 					ctx.t.Logf("        ->>>  Waiting for KEDA to scale the podinfo deployment        <<<-\n\n")
-					ctx2min, _ := context.WithTimeout(context.TODO(), 2*time.Minute)
 					Eventually(func(g Gomega) {
 						out, err := kubectl("get hpa keda-hpa-podinfo-pull-example -ojsonpath='{.status.desiredReplicas}'")
 						g.Expect(err).Should(Not(HaveOccurred()))
@@ -157,11 +156,10 @@ var _ = Describe("Helm chart:", Ordered, func() {
 						GinkgoWriter.Println("        ->>>  Pod info successfully scaled to")
 						cancelHey <- true
 					}).WithPolling(3 * time.Second).
-						WithContext(ctx2min).
+						WithTimeout(2 * time.Minute).
 						Should(Succeed())
 				})
 				time.Sleep(10 * time.Second)
-				ctx15min, _ := context.WithTimeout(context.TODO(), 15*time.Minute)
 				It("should eventually scale the podinfo back from N -> 1", func() {
 					Eventually(func(g Gomega) {
 						out, err := kubectl("get hpa keda-hpa-podinfo-pull-example -ojsonpath='{.status.desiredReplicas}'")
@@ -170,7 +168,7 @@ var _ = Describe("Helm chart:", Ordered, func() {
 						g.Expect(err).Should(Not(HaveOccurred()))
 						g.Expect(desiredReplicas).Should(Equal(minReplicas))
 						ctx.t.Logf("\n        ->>>  Pod info successfully scaled back to %d        <<<-\n\n", desiredReplicas)
-					}).WithPolling(5 * time.Second).WithTimeout(10 * time.Minute).WithContext(ctx15min).Should(Succeed())
+					}).WithPolling(5 * time.Second).WithTimeout(10 * time.Minute).Should(Succeed())
 				})
 			})
 		})

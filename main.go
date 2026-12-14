@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/config/configgrpc"
 	"go.opentelemetry.io/collector/config/confignet"
+	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	rec "go.opentelemetry.io/collector/receiver"
@@ -155,13 +156,12 @@ func startReceiver(ctx context.Context, otlpReceiverPort int, creds credentials.
 	setupLog.Info("starting the gRPC server for OTLP receiver", "address", addr)
 	conf := &otlpreceiver.Config{
 		Protocols: otlpreceiver.Protocols{
-			GRPC: &configgrpc.ServerConfig{
+			GRPC: configoptional.Some(configgrpc.ServerConfig{
 				NetAddr: confignet.AddrConfig{
 					Endpoint:  addr,
 					Transport: confignet.TransportTypeTCP4,
 				},
-				//IncludeMetadata: true,
-			},
+			}),
 		},
 	}
 	var opts []configgrpc.ToServerOption
