@@ -75,7 +75,7 @@ const (
 
 	// OpRate averages counter growth per second across the retained samples.
 	OpRate OperationOverTime = "rate"
-	// OpIRate measures counter growth per second between the last two samples.
+	// OpIRate measures counter growth per second between the newest distinct timestamps.
 	OpIRate OperationOverTime = "irate"
 	// OpIncrease sums observed counter growth, accounting for resets as both rates do.
 	OpIncrease OperationOverTime = "increase"

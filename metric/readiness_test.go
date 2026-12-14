@@ -138,15 +138,16 @@ func TestHACounterIntervals(t *testing.T) {
 	put(now, 10)
 	now = now.Add(2 * time.Second)
 	put(now.Add(-3*time.Second), 12)
-	for _, op := range []types.OperationOverTime{types.OpIRate, types.OpIncrease} {
-		if _, _, err := store.Get("requests", nil, op, types.VecSum); !errors.Is(err, ErrHistoryNotReady) {
-			t.Fatalf("%s accepted a reversed interval: %v", op, err)
-		}
+	if _, _, err := store.Get("requests", nil, types.OpIncrease, types.VecSum); !errors.Is(err, ErrHistoryNotReady) {
+		t.Fatalf("increase accepted a reversed interval: %v", err)
 	}
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIRate, types.VecSum, 10)
 	put(now, 18)
-	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIRate, types.VecSum, 2)
-	// The first and last samples are still fresh, but the penultimate sample has expired.
+	put(now.Add(-3*time.Second), 12)
+	// The last arrival has expired, but the two newest timestamps are still fresh.
 	now = now.Add(8 * time.Second)
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIRate, types.VecSum, 4)
+	now = now.Add(time.Second)
 	if _, _, err := store.Get("requests", nil, types.OpIRate, types.VecSum); !errors.Is(err, ErrHistoryNotReady) {
 		t.Fatalf("irate accepted an expired predecessor: %v", err)
 	}

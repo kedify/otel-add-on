@@ -58,7 +58,7 @@ operationOverTime: "irate"
 | `min`, `max`, `avg` | Minimum, maximum, or arithmetic mean of retained samples |
 | `count` | Number of retained samples |
 | `rate` | Average counter growth per second from the first retained sample to the last |
-| `irate` | Counter growth per second between the last two samples |
+| `irate` | Counter growth per second between the two newest distinct timestamps |
 | `increase` | Total counter growth from the first retained sample to the last |
 
 Use the last three operations with cumulative counters. Each drop counts as a
@@ -68,8 +68,9 @@ Choose `rate` for smoother scaling and `irate` for faster responses to bursts.
 Use `increase` when the target is an event count. The store uses the observed
 interval without extrapolating to the retention window boundaries.
 
-Timestamps have one-second resolution. Outside HA mode, counter operations
-return zero for a single sample or a nonpositive interval. See the
+Timestamps have one-second resolution. For `irate`, the last write in each
+second wins, even when samples arrive out of order. Outside HA mode, counter
+operations return zero for a single sample or a nonpositive interval. See the
 [HA warmup rules](helmchart/otel-add-on/README.md#high-availability) for replicas
 with incomplete history.
 

@@ -156,7 +156,9 @@ func TestGetMetricsHAWithPartialHistory(t *testing.T) {
 	check("sum(requests)", types.OpIRate, codes.OK, 2)
 	check("sum(requests)", types.OpIncrease, codes.Unavailable, 0)
 	put(now, 14)
-	check("requests", types.OpIRate, codes.Unavailable, 0)
+	check("requests", types.OpIRate, codes.OK, 2)
+	put(now, 18)
+	check("requests", types.OpIRate, codes.OK, 4)
 	check("requests", types.OpCount, codes.Unavailable, 0)
 	check("missing", types.OpLastOne, codes.Unavailable, 0)
 }

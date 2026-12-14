@@ -146,8 +146,7 @@ func (m ms) checkHistory(md *types.MetricData, op types.OperationOverTime, now t
 	}
 	data := md.Data
 	if op == types.OpIRate {
-		// Earlier samples cannot make an invalid or stale final pair usable.
-		data = lastTwo(data)
+		data = irateSamples(data)
 	} else if op != types.OpRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
 		return fmt.Errorf("%w: series is warming up for %s", ErrHistoryNotReady, op)
 	}

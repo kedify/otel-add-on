@@ -145,10 +145,20 @@ func (m ms) Put(entry t.NewMetricEntry) {
 	previous, found := metrics.Load(labelsH)
 	m.metricsExporter.IncMetricWrite(string(name))
 	// Publish a new snapshot so readers of GetStore never see mutations.
-	md := &t.MetricData{LastUpdate: timestampToSeconds(entry.MeasurementTime), LastWrite: now, FirstWrite: now}
+	sample := t.ObservedValue{Time: timestampToSeconds(entry.MeasurementTime), Value: entry.MeasurementValue}
+	md := &t.MetricData{LastUpdate: sample.Time, LastWrite: now, FirstWrite: now}
 	if found {
 		md.Labels = previous.Labels
-		if m.ha == nil || !m.isStale(previous.LastUpdate, now.Unix()) {
+		// A delayed write must not move series expiry backwards or replace
+		// fresh data with an already expired sample.
+		fresh := !m.isStale(previous.LastUpdate, now.Unix())
+		if fresh {
+			if m.isStale(sample.Time, now.Unix()) {
+				return
+			}
+			md.LastUpdate = max(previous.LastUpdate, sample.Time)
+		}
+		if m.ha == nil || fresh {
 			md.FirstWrite = previous.FirstWrite
 		}
 		md.Data = util.Filter(previous.Data, func(val t.ObservedValue) bool {
@@ -157,7 +167,7 @@ func (m ms) Put(entry t.NewMetricEntry) {
 	} else {
 		md.Labels = maps.Clone(entry.Labels)
 	}
-	md.Data = append(md.Data, t.ObservedValue{Time: md.LastUpdate, Value: entry.MeasurementValue})
+	md.Data = append(md.Data, sample)
 
 	ops := t.OperationsOverTime()
 	if m.lazyAggregates {
@@ -325,7 +335,7 @@ func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
 		case t.OpIncrease:
 			value = increase
 		case t.OpIRate:
-			value, _ = calculateRateAndIncrease(lastTwo(md.Data))
+			value, _ = calculateRateAndIncrease(irateSamples(md.Data))
 		case t.OpMin, t.OpMax, t.OpAvg:
 			for i, sample := range md.Data {
 				value = calculateAggregate(sample.Value, i+1, value, t.AggregationOverVectors(op))
@@ -341,8 +351,25 @@ func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
 	}
 }
 
-func lastTwo(data []t.ObservedValue) []t.ObservedValue {
-	return data[max(0, len(data)-2):]
+// irateSamples selects the two newest distinct seconds without reordering
+// the history used by other operations. The last write in each second wins.
+func irateSamples(data []t.ObservedValue) []t.ObservedValue {
+	var previous, latest *t.ObservedValue
+	for i := range data {
+		sample := &data[i]
+		switch {
+		case latest == nil || sample.Time > latest.Time:
+			previous, latest = latest, sample
+		case sample.Time == latest.Time:
+			latest = sample
+		case previous == nil || sample.Time >= previous.Time:
+			previous = sample
+		}
+	}
+	if previous == nil {
+		return nil
+	}
+	return []t.ObservedValue{*previous, *latest}
 }
 
 func counterIntervalSeconds(data []t.ObservedValue) float64 {
