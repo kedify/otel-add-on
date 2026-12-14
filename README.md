@@ -68,9 +68,11 @@ Choose `rate` for smoother scaling and `irate` for faster responses to bursts.
 Use `increase` when the target is an event count. The store uses the observed
 interval without extrapolating to the retention window boundaries.
 
-Timestamps have one-second resolution. For `irate`, the last write in each
-second wins, even when samples arrive out of order. Outside HA mode, counter
-operations return zero for a single sample or a nonpositive interval. See the
+Timestamps have one-second resolution. `rate`, `irate`, and `increase` use
+measurement order, keeping the last write in each second. This prevents a
+late delivery from looking like a counter reset. Other operations still use
+all samples in arrival order. Outside HA mode, counter operations return zero
+when fewer than two distinct timestamps are available. See the
 [HA warmup rules](helmchart/otel-add-on/README.md#high-availability) for replicas
 with incomplete history.
 

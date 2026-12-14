@@ -37,6 +37,8 @@ func (m ms) observeHA(entry types.NewMetricEntry, now time.Time) {
 	if m.ha.firstWrite.IsZero() || now.Unix()-int64(m.ha.latestSample) > int64(m.stalePeriodSeconds) {
 		m.ha.firstWrite = now
 		m.ha.firstSample = sample
+	} else {
+		m.ha.firstSample = min(m.ha.firstSample, sample)
 	}
 	if sample > m.ha.latestSample {
 		m.ha.latestSample = sample
@@ -144,17 +146,13 @@ func (m ms) checkHistory(md *types.MetricData, op types.OperationOverTime, now t
 	if op == types.OpLastOne {
 		return nil
 	}
-	data := md.Data
-	if op == types.OpIRate {
-		data = irateSamples(data)
-	} else if op != types.OpRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
+	if op != types.OpRate && op != types.OpIRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
 		return fmt.Errorf("%w: series is warming up for %s", ErrHistoryNotReady, op)
 	}
-	if (op == types.OpIRate || op == types.OpIncrease) && counterIntervalSeconds(data) == 0 {
-		return fmt.Errorf("%w: %s needs a positive sample interval", ErrHistoryNotReady, op)
-	}
+	// Counters use a time-ordered view. Two distinct fresh timestamps
+	// guarantee a positive interval even when the last arrival was delayed.
 	var first uint32
-	for _, sample := range data {
+	for _, sample := range md.Data {
 		age := now.Unix() - int64(sample.Time)
 		if age < -5 || age > int64(m.stalePeriodSeconds) {
 			continue

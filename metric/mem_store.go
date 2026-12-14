@@ -1,6 +1,7 @@
 package metric
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"maps"
@@ -322,10 +323,14 @@ func calculateAggregate(value float64, counter int, accumulator float64, aggrega
 }
 
 func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
-	// Compute rate and increase in one pass, even when both are requested.
+	needsFullWindow := slices.Contains(ops, t.OpRate) || slices.Contains(ops, t.OpIncrease)
+	var counters []t.ObservedValue
+	if needsFullWindow || slices.Contains(ops, t.OpIRate) {
+		counters = counterSamples(md.Data)
+	}
 	var rate, increase float64
-	if slices.Contains(ops, t.OpRate) || slices.Contains(ops, t.OpIncrease) {
-		rate, increase = calculateRateAndIncrease(md.Data)
+	if needsFullWindow {
+		rate, increase = calculateRateAndIncrease(counters)
 	}
 	for _, op := range ops {
 		var value float64
@@ -335,7 +340,7 @@ func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
 		case t.OpIncrease:
 			value = increase
 		case t.OpIRate:
-			value, _ = calculateRateAndIncrease(irateSamples(md.Data))
+			value, _ = calculateRateAndIncrease(counters[max(0, len(counters)-2):])
 		case t.OpMin, t.OpMax, t.OpAvg:
 			for i, sample := range md.Data {
 				value = calculateAggregate(sample.Value, i+1, value, t.AggregationOverVectors(op))
@@ -351,40 +356,36 @@ func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
 	}
 }
 
-// irateSamples selects the two newest distinct seconds without reordering
-// the history used by other operations. The last write in each second wins.
-func irateSamples(data []t.ObservedValue) []t.ObservedValue {
-	var previous, latest *t.ObservedValue
-	for i := range data {
-		sample := &data[i]
-		switch {
-		case latest == nil || sample.Time > latest.Time:
-			previous, latest = latest, sample
-		case sample.Time == latest.Time:
-			latest = sample
-		case previous == nil || sample.Time >= previous.Time:
-			previous = sample
+// counterSamples orders counter readings by measurement time, keeping the
+// last write per second. The common strictly increasing case needs no copy.
+func counterSamples(data []t.ObservedValue) []t.ObservedValue {
+	for i := 1; i < len(data); i++ {
+		if data[i].Time > data[i-1].Time {
+			continue
 		}
+		// Preserve arrival order and duplicates for the other time operations.
+		ordered := slices.Clone(data)
+		slices.SortStableFunc(ordered, func(a, b t.ObservedValue) int {
+			return cmp.Compare(a.Time, b.Time)
+		})
+		unique := ordered[:0]
+		for j, sample := range ordered {
+			if j+1 == len(ordered) || sample.Time != ordered[j+1].Time {
+				unique = append(unique, sample)
+			}
+		}
+		return unique
 	}
-	if previous == nil {
-		return nil
-	}
-	return []t.ObservedValue{*previous, *latest}
+	return data
 }
 
-func counterIntervalSeconds(data []t.ObservedValue) float64 {
-	if len(data) < 2 || data[len(data)-1].Time <= data[0].Time {
-		return 0
-	}
-	return float64(data[len(data)-1].Time - data[0].Time)
-}
-
+// calculateRateAndIncrease takes distinct, time-ordered samples from counterSamples.
 func calculateRateAndIncrease(data []t.ObservedValue) (rate, increase float64) {
-	timeDelta := counterIntervalSeconds(data)
-	if timeDelta == 0 {
+	if len(data) < 2 {
 		return 0, 0
 	}
 
+	timeDelta := float64(data[len(data)-1].Time - data[0].Time)
 	prev := data[0].Value
 	for i := 1; i < len(data); i++ {
 		current := data[i].Value

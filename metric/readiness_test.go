@@ -138,12 +138,16 @@ func TestHACounterIntervals(t *testing.T) {
 	put(now, 10)
 	now = now.Add(2 * time.Second)
 	put(now.Add(-3*time.Second), 12)
-	if _, _, err := store.Get("requests", nil, types.OpIncrease, types.VecSum); !errors.Is(err, ErrHistoryNotReady) {
-		t.Fatalf("increase accepted a reversed interval: %v", err)
+	if err := store.QueryReady(types.OpIncrease); err != nil {
+		t.Fatalf("two distinct timestamps after warmup should suffice in either order: %v", err)
 	}
-	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIRate, types.VecSum, 10)
+	for _, op := range []types.OperationOverTime{types.OpRate, types.OpIRate, types.OpIncrease} {
+		assertMetricFoundAndEqualTo(t, store, "requests", nil, op, types.VecSum, 10)
+	}
 	put(now, 18)
 	put(now.Add(-3*time.Second), 12)
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIncrease, types.VecSum, 18)
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpRate, types.VecSum, 6)
 	// The last arrival has expired, but the two newest timestamps are still fresh.
 	now = now.Add(8 * time.Second)
 	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIRate, types.VecSum, 4)

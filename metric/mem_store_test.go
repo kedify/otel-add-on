@@ -553,9 +553,11 @@ func TestMemStoreCounterOperations(t *testing.T) {
 		{"idle after spike", []sample{{10, 10}, {2, 30}, {0, 30}}, 2, 0, 20},
 		{"multiple resets", []sample{{10, 8}, {8, 12}, {6, 3}, {2, 10}, {0, 1}}, 1.5, 0.5, 15},
 		{"duplicate timestamps", []sample{{0, 10}, {0, 20}}, 0, 0, 0},
-		{"reversed timestamps with reset", []sample{{0, 10}, {1, 20}}, 0, 10, 0},
+		{"reversed timestamps with reset", []sample{{0, 10}, {1, 20}}, 10, 10, 10},
 		{"redelivered last sample", []sample{{10, 10}, {0, 20}, {0, 20}}, 1, 1, 10},
-		{"last write per second", []sample{{5, 5}, {5, 10}, {0, 15}, {0, 25}}, 4, 3, 20},
+		{"last write per second", []sample{{5, 5}, {5, 10}, {0, 15}, {0, 25}}, 3, 3, 15},
+		{"late middle sample", []sample{{10, 10}, {0, 30}, {2, 14}}, 2, 8, 20},
+		{"late reset", []sample{{10, 10}, {0, 8}, {2, 2}, {5, 14}}, 1.2, 3, 12},
 		{"expired prefix", []sample{{120, 1}, {5, 15}, {0, 25}}, 2, 2, 10},
 		{"expired predecessor", []sample{{120, 1}, {0, 25}}, 0, 0, 0},
 	} {
@@ -574,12 +576,14 @@ func TestMemStoreCounterOperations(t *testing.T) {
 	}
 }
 
-func TestIRateOutOfOrder(t *testing.T) {
+func TestCounterOperationsOutOfOrder(t *testing.T) {
 	for _, lazy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lazy=%t", lazy), func(t *testing.T) {
 			store := newMetricStore(60, lazy, lazy)
 			if lazy {
-				assertNotThere(t, store, "requests", nil, ty.OpIRate, ty.VecSum)
+				for _, op := range []ty.OperationOverTime{ty.OpIRate, ty.OpRate, ty.OpIncrease, ty.OpCount, ty.OpLastOne} {
+					assertNotThere(t, store, "requests", nil, op, ty.VecSum)
+				}
 			}
 			now := time.Now().Unix()
 			put := func(age int64, value float64) {
@@ -596,6 +600,11 @@ func TestIRateOutOfOrder(t *testing.T) {
 			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpIRate, ty.VecSum, 6)
 			put(120, 1) // An expired delivery must not evict the fresh pair.
 			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpIRate, ty.VecSum, 6)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpRate, ty.VecSum, 2)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpIncrease, ty.VecSum, 20)
+			// Only counters use time ordering and collapse duplicate seconds.
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpCount, ty.VecSum, 5)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpLastOne, ty.VecSum, 12)
 		})
 	}
 }
