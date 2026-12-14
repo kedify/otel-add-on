@@ -142,35 +142,36 @@ func (m ms) Put(entry t.NewMetricEntry) {
 	}
 	metrics, _ := m.store.LoadOrStore(string(name), &t.Map[t.LabelsHash, *t.MetricData]{})
 	labelsH := hashOfMap(entry.Labels)
-	md, found := metrics.LoadOrStore(labelsH, newFirstMetricDatapoint(entry, m.lazyAggregates))
+	previous, found := metrics.Load(labelsH)
 	m.metricsExporter.IncMetricWrite(string(name))
+	// Publish a new snapshot so readers of GetStore never see mutations.
+	md := &t.MetricData{LastUpdate: timestampToSeconds(entry.MeasurementTime), LastWrite: now, FirstWrite: now}
 	if found {
-		// Publish a new snapshot so readers of GetStore never see mutations.
-		previous := md
-		md = &t.MetricData{Labels: previous.Labels, Data: previous.Data, LastWrite: now, FirstWrite: previous.FirstWrite}
-		if m.ha != nil && m.isStale(previous.LastUpdate, now.Unix()) {
-			md.FirstWrite = now
+		md.Labels = previous.Labels
+		if m.ha == nil || !m.isStale(previous.LastUpdate, now.Unix()) {
+			md.FirstWrite = previous.FirstWrite
 		}
-		previous.AggregatesOverTime.Range(func(op t.OperationOverTime, value float64) bool {
-			md.AggregatesOverTime.Store(op, value)
-			return true
-		})
-		notStale := util.Filter(md.Data, func(val t.ObservedValue) bool {
+		md.Data = util.Filter(previous.Data, func(val t.ObservedValue) bool {
 			return !m.isStale(val.Time, now.Unix())
 		})
-		timeInSeconds := timestampToSeconds(entry.MeasurementTime)
-		md.Data = append(notStale, t.ObservedValue{
-			Time:  timeInSeconds,
-			Value: entry.MeasurementValue,
-		})
-		m.updateAggregatesOverTime(md, name)
-		md.LastUpdate = timeInSeconds
+	} else {
+		md.Labels = maps.Clone(entry.Labels)
 	}
-	if m.ha != nil {
-		if !found {
-			md.FirstWrite = now
-			md.LastWrite = now
+	md.Data = append(md.Data, t.ObservedValue{Time: md.LastUpdate, Value: entry.MeasurementValue})
+
+	ops := t.OperationsOverTime()
+	if m.lazyAggregates {
+		// Lazy aggregates stay zero until a write after both subscription and the first sample.
+		for _, op := range ops {
+			md.AggregatesOverTime.Store(op, 0)
 		}
+		ops = m.subscriptions[name]
+		if !found {
+			ops = nil
+		}
+	}
+	updateAggregatesOverTime(md, ops)
+	if m.ha != nil {
 		m.observeHA(entry, now)
 	}
 	metrics.Store(labelsH, md)
@@ -310,95 +311,67 @@ func calculateAggregate(value float64, counter int, accumulator float64, aggrega
 	}
 }
 
-func newFirstMetricDatapoint(entry t.NewMetricEntry, lazyAggregates bool) *t.MetricData {
-	timeInSeconds := timestampToSeconds(entry.MeasurementTime)
-	md := t.MetricData{
-		Labels:     maps.Clone(entry.Labels),
-		LastUpdate: timeInSeconds,
-		LastWrite:  time.Now(),
-		FirstWrite: time.Now(),
-		Data: []t.ObservedValue{
-			{
-				Time:  timeInSeconds,
-				Value: entry.MeasurementValue,
-			},
-		},
-		AggregatesOverTime: t.Map[t.OperationOverTime, float64]{},
-	}
-	if lazyAggregates {
-		md.AggregatesOverTime.Store(t.OpMin, 0)
-		md.AggregatesOverTime.Store(t.OpMax, 0)
-		md.AggregatesOverTime.Store(t.OpAvg, 0)
-		md.AggregatesOverTime.Store(t.OpLastOne, 0)
-		md.AggregatesOverTime.Store(t.OpCount, 0)
-		md.AggregatesOverTime.Store(t.OpRate, 0)
-	} else {
-		md.AggregatesOverTime.Store(t.OpMin, entry.MeasurementValue)
-		md.AggregatesOverTime.Store(t.OpMax, entry.MeasurementValue)
-		md.AggregatesOverTime.Store(t.OpAvg, entry.MeasurementValue)
-		md.AggregatesOverTime.Store(t.OpLastOne, entry.MeasurementValue)
-		md.AggregatesOverTime.Store(t.OpCount, 1)
-		md.AggregatesOverTime.Store(t.OpRate, 0)
-	}
-	return &md
-}
-
-func (m ms) updateAggregatesOverTime(md *t.MetricData, metricName t.MetricName) {
-	ops := []t.OperationOverTime{t.OpRate, t.OpMin, t.OpMax, t.OpAvg, t.OpCount, t.OpLastOne}
-	if m.lazyAggregates {
-		ops = m.subscriptions[metricName]
+func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
+	// Compute rate and increase in one pass, even when both are requested.
+	var rate, increase float64
+	if slices.Contains(ops, t.OpRate) || slices.Contains(ops, t.OpIncrease) {
+		rate, increase = calculateRateAndIncrease(md.Data)
 	}
 	for _, op := range ops {
-		m.updateAggregationOverTime(op, md)
-	}
-}
-
-func (m ms) updateAggregationOverTime(overTime t.OperationOverTime, md *t.MetricData) {
-	switch overTime {
-	case t.OpRate:
-		md.AggregatesOverTime.Store(t.OpRate, calculateRate(md.Data))
-	case t.OpMin, t.OpMax, t.OpAvg:
-		acc, _ := md.AggregatesOverTime.Load(overTime)
-		for i := 0; i < len(md.Data); i++ {
-			acc = calculateAggregate(md.Data[i].Value, i+1, acc, t.AggregationOverVectors(overTime))
+		var value float64
+		switch op {
+		case t.OpRate:
+			value = rate
+		case t.OpIncrease:
+			value = increase
+		case t.OpIRate:
+			value, _ = calculateRateAndIncrease(lastTwo(md.Data))
+		case t.OpMin, t.OpMax, t.OpAvg:
+			for i, sample := range md.Data {
+				value = calculateAggregate(sample.Value, i+1, value, t.AggregationOverVectors(op))
+			}
+		case t.OpCount:
+			value = float64(len(md.Data))
+		case t.OpLastOne:
+			value = md.Data[len(md.Data)-1].Value
+		default:
+			panic("unknown aggregation over time function: " + op)
 		}
-		md.AggregatesOverTime.Store(overTime, acc)
-	case t.OpCount:
-		md.AggregatesOverTime.Store(t.OpCount, float64(len(md.Data)))
-	case t.OpLastOne:
-		md.AggregatesOverTime.Store(t.OpLastOne, md.Data[len(md.Data)-1].Value)
-	default:
-		panic("unknown aggregation over time function: " + overTime)
+		md.AggregatesOverTime.Store(op, value)
 	}
 }
 
-func calculateRate(data []t.ObservedValue) float64 {
-	if len(data) < 2 {
+func lastTwo(data []t.ObservedValue) []t.ObservedValue {
+	return data[max(0, len(data)-2):]
+}
+
+func counterIntervalSeconds(data []t.ObservedValue) float64 {
+	if len(data) < 2 || data[len(data)-1].Time <= data[0].Time {
 		return 0
 	}
+	return float64(data[len(data)-1].Time - data[0].Time)
+}
 
-	firstTime := data[0].Time
-	lastTime := data[len(data)-1].Time
-	if lastTime <= firstTime {
-		return 0
+func calculateRateAndIncrease(data []t.ObservedValue) (rate, increase float64) {
+	timeDelta := counterIntervalSeconds(data)
+	if timeDelta == 0 {
+		return 0, 0
 	}
 
-	timeDelta := float64(lastTime - firstTime)
-	var valuesDelta float64
 	prev := data[0].Value
 	for i := 1; i < len(data); i++ {
 		current := data[i].Value
 		if current >= prev {
-			valuesDelta += current - prev
+			increase += current - prev
 		} else {
 			// Counter reset detected. Treat the current sample as the increase
 			// accumulated since the reset back to zero.
-			valuesDelta += current
+			increase += current
 		}
 		prev = current
 	}
 
-	return valuesDelta / timeDelta
+	return increase / timeDelta, increase
 }
 
 func (m ms) GetStore() *t.Map[string, *t.Map[t.LabelsHash, *t.MetricData]] {

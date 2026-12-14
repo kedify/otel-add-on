@@ -24,7 +24,7 @@ spec:
     - name: noTriggers
       expression: "variables.triggers.size() == 0"
     - name: allowedOpsOverTime
-      expression: "['avg', 'count', 'last_one', 'min', 'max', 'rate']"
+      expression: "['avg', 'count', 'last_one', 'min', 'max', 'rate', 'irate', 'increase']"
     - name: mqRegexp
       expression: {{ include "otel-add-on.metricQueryRegexp" . | printf "r\"\"\"%s\"\"\"" | quote }}
   validations:

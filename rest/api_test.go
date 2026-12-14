@@ -86,6 +86,35 @@ func TestStoredMetricLabels(t *testing.T) {
 	}
 }
 
+func TestQueryCounterOperations(t *testing.T) {
+	store := metric.NewMetricStore(&util.Config{MetricStoreRetentionSeconds: 60})
+	now := time.Now().Unix()
+	for pod, values := range map[string][]float64{"a": {10, 12, 4}, "b": {20, 22, 32}} {
+		for i, value := range values {
+			store.Put(types.NewMetricEntry{
+				Name: "requests", Labels: types.Labels{"pod": pod}, MeasurementValue: value,
+				MeasurementTime: pcommon.Timestamp(now - 4 + int64(i)*2),
+			})
+		}
+	}
+	// Pod a resets during the last interval. Handle that reset before summing pods.
+	for op, want := range map[string]float64{"rate": 4.5, "irate": 7, "increase": 18} {
+		t.Run(op, func(t *testing.T) {
+			body, err := json.Marshal(QueryRequest{Query: "sum(requests)", OperationOverTime: op})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/memstore/query", bytes.NewReader(body))
+			api{ms: store}.query(ctx)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var result OperationResult
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+			require.True(t, result.Ok)
+			require.Equal(t, want, result.Value)
+		})
+	}
+}
+
 func TestQueryLabelMatchers(t *testing.T) {
 	store := metric.NewMetricStore(&util.Config{MetricStoreRetentionSeconds: 60})
 	for _, series := range []struct {

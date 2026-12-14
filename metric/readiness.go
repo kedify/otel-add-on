@@ -112,7 +112,7 @@ func (m ms) HistoryReady() error {
 // QueryReady checks whether the replica can serve the requested operation.
 // GetSeries checks that each matching series has enough history.
 func (m ms) QueryReady(op types.OperationOverTime) error {
-	if m.ha == nil || (op != types.OpLastOne && op != types.OpRate) {
+	if m.ha == nil || (op != types.OpLastOne && op != types.OpRate && op != types.OpIRate) {
 		return m.HistoryReady()
 	}
 	m.mu.RLock()
@@ -144,11 +144,18 @@ func (m ms) checkHistory(md *types.MetricData, op types.OperationOverTime, now t
 	if op == types.OpLastOne {
 		return nil
 	}
-	if op != types.OpRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
+	data := md.Data
+	if op == types.OpIRate {
+		// Earlier samples cannot make an invalid or stale final pair usable.
+		data = lastTwo(data)
+	} else if op != types.OpRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
 		return fmt.Errorf("%w: series is warming up for %s", ErrHistoryNotReady, op)
 	}
+	if (op == types.OpIRate || op == types.OpIncrease) && counterIntervalSeconds(data) == 0 {
+		return fmt.Errorf("%w: %s needs a positive sample interval", ErrHistoryNotReady, op)
+	}
 	var first uint32
-	for _, sample := range md.Data {
+	for _, sample := range data {
 		age := now.Unix() - int64(sample.Time)
 		if age < -5 || age > int64(m.stalePeriodSeconds) {
 			continue

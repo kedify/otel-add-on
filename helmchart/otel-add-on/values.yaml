@@ -40,8 +40,8 @@ settings:
     # from KEDA operator.
     lazySeries: false
 
-    # -- if enabled, the only aggregate that will be calculated on the fly is the one referenced in the metric query
-    #  (by default, we calculate and store all of them - sum, rate, min, max, etc.)
+    # -- Calculate only the time operations requested for each metric.
+    # By default, the store computes last_one, min, max, avg, count, rate, irate and increase.
     lazyAggregates: false
 
     # -- when enabled, the scaler will be returning error to KEDA's `GetMetrics()` call

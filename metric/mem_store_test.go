@@ -538,6 +538,41 @@ func TestMemStoreRateOverTimeCounterReset(t *testing.T) {
 	assertMetricFound(t, val, found, err, .125)
 }
 
+func TestMemStoreCounterOperations(t *testing.T) {
+	type sample struct {
+		ageSeconds int64
+		value      float64
+	}
+	for _, tt := range []struct {
+		name                  string
+		samples               []sample
+		rate, irate, increase float64
+	}{
+		{"one sample", []sample{{0, 10}}, 0, 0, 0},
+		{"recent spike", []sample{{10, 10}, {2, 14}, {0, 30}}, 2, 8, 20},
+		{"idle after spike", []sample{{10, 10}, {2, 30}, {0, 30}}, 2, 0, 20},
+		{"multiple resets", []sample{{10, 8}, {8, 12}, {6, 3}, {2, 10}, {0, 1}}, 1.5, 0.5, 15},
+		{"duplicate timestamps", []sample{{0, 10}, {0, 20}}, 0, 0, 0},
+		{"reversed timestamps", []sample{{0, 10}, {1, 20}}, 0, 0, 0},
+		{"duplicate last pair", []sample{{10, 10}, {0, 20}, {0, 20}}, 1, 0, 10},
+		{"expired prefix", []sample{{120, 1}, {5, 15}, {0, 25}}, 2, 2, 10},
+		{"expired predecessor", []sample{{120, 1}, {0, 25}}, 0, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newMetricStore(60, false, false)
+			now := time.Now().Unix()
+			for _, s := range tt.samples {
+				store.Put(ty.NewMetricEntry{
+					Name: "requests", MeasurementTime: pcommon.Timestamp(now - s.ageSeconds), MeasurementValue: s.value,
+				})
+			}
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpRate, ty.VecSum, tt.rate)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpIRate, ty.VecSum, tt.irate)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpIncrease, ty.VecSum, tt.increase)
+		})
+	}
+}
+
 func TestMemStoreSumOverAverages(t *testing.T) {
 	// setup
 	ms := newMetricStore(60, false, false)
