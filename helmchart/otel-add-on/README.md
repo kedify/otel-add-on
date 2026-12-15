@@ -60,7 +60,7 @@ Kubernetes: `>= 1.19.0-0`
 
 | Repository | Name | Version |
 |------------|------|---------|
-| https://open-telemetry.github.io/opentelemetry-helm-charts | otelCollector(opentelemetry-collector) | 0.131.0 |
+| https://open-telemetry.github.io/opentelemetry-helm-charts | otelCollector(opentelemetry-collector) | 0.184.3 |
 | https://open-telemetry.github.io/opentelemetry-helm-charts | otelOperator(opentelemetry-operator) | 0.93.0 |
 
 ## OTel Collector Sub-Chart
@@ -184,16 +184,20 @@ release name. Port and namespace overrides continue to apply. For release
 `scalerAddress: keda-otel-scaler.keda.svc:4318`. Service balancing happens when
 connections are established; an existing gRPC connection can stay on one replica.
 
-The chart automatically fans out metrics from the bundled Collector's `otlp`
-exporter and operator-managed Collectors' `otlp/keda` exporter. Each replica gets
-its own exporter, asynchronous queue and retries. TLS, authentication, compression,
-timeouts, and queue/retry tuning are copied from the original exporter. TLS keeps
-the original endpoint hostname as its server identity unless an explicit
+For automatic fanout, use the same exporter ID in the exporter definition and
+metrics pipeline. The bundled Collector supports both `otlp` and `otlp_grpc`.
+Its subchart rewrites `otlp` exporter IDs and pipeline references to `otlp_grpc`
+by default. For older images that require `otlp`, set
+`otelCollector.rewriteDeprecatedComponentNames` to `false`. Operator-managed
+Collectors use `otlp/keda`.
+
+Each replica gets its own exporter, asynchronous queue and retries. The chart
+copies TLS, authentication, compression, timeouts, and queue/retry tuning from
+the original exporter. TLS uses the original endpoint hostname unless an explicit
 `tls.server_name_override` or gRPC `authority` is supplied. HA enables
 queues and retries and disables waiting/blocking on queue overflow, so an
 unavailable replica does not block delivery to its peers. Queues remain bounded.
 Unrelated exporters and pipelines, including forwarding Collectors, are preserved.
-Custom configurations must retain these scaler exporter IDs for automatic fanout.
 For external Collectors or an existing Collector ConfigMap, configure one exporter
 per StatefulSet replica and enable all of them in the metrics pipeline yourself.
 
@@ -1539,14 +1543,14 @@ admissionWebhooks:
 
 (Type: yaml)</td>
                <td>
-               values for OTel collector helm chart - these values overrides the defaults defined <a href="https://github.com/open-telemetry/opentelemetry-helm-charts/tree/opentelemetry-collector-0.140.0/charts/opentelemetry-collector/values.yaml">here</a> by default the collector is <code>disabled</code>
+               values for OTel collector helm chart - these values overrides the defaults defined <a href="https://github.com/open-telemetry/opentelemetry-helm-charts/tree/opentelemetry-collector-0.184.3/charts/opentelemetry-collector/values.yaml">here</a> by default the collector is <code>disabled</code>
                </td>
                <td>
                     <div style="max-width: 200px;">
 <pre lang="yaml">
 # -- If enabled, the OTel collector sub-chart will be rendered
 enabled: false
-# -- Valid values are "daemonset", "deployment", "sidecar" and "statefulset"
+# -- Valid values are "daemonset", "deployment", and "statefulset". For "sidecar" injection, enable otelOperator and its webhooks (see enable-operator-hooks-values.yaml); install cert-manager for the default webhook TLS configuration, or configure an alternative TLS option.
 mode: deployment
 image:
     #    repository: otel/opentelemetry-collector-k8s
@@ -1623,7 +1627,7 @@ false
 
 (Type: string)</td>
                <td>
-               Valid values are "daemonset", "deployment", "sidecar" and "statefulset"
+               Valid values are "daemonset", "deployment", and "statefulset". For "sidecar" injection, enable otelOperator and its webhooks (see enable-operator-hooks-values.yaml); install cert-manager for the default webhook TLS configuration, or configure an alternative TLS option.
                </td>
                <td>
                     <div style="max-width: 200px;">

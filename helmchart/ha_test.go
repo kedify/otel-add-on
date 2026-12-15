@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,11 @@ func TestHAChart(t *testing.T) {
 	if err != nil {
 		t.Skip("Helm is required for chart rendering tests")
 	}
-	if _, err := os.Stat("otel-add-on/charts/opentelemetry-collector-0.131.0.tgz"); err != nil {
+	archives, err := filepath.Glob("otel-add-on/charts/opentelemetry-collector-*.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archives) == 0 {
 		t.Skip("run helm dependency build helmchart/otel-add-on before chart rendering tests")
 	}
 	render := func(t *testing.T, values string, extra ...string) ([]map[string]any, []byte) {
@@ -28,9 +33,13 @@ func TestHAChart(t *testing.T) {
 			t.Fatal(err)
 		}
 		args := append([]string{"template", "scaling", "otel-add-on", "--namespace", "keda", "-f", file}, extra...)
-		output, err := exec.Command(helm, args...).CombinedOutput()
+		// Helm can warn on stderr when a values file clears a default with null.
+		cmd := exec.Command(helm, args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		output, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("helm template: %v\n%s", err, output)
+			t.Fatalf("helm template: %v\n%s", err, stderr.String())
 		}
 		decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(output), 4096)
 		var objects []map[string]any
@@ -88,6 +97,55 @@ func TestHAChart(t *testing.T) {
 			container := field(objects[0], "spec", "template", "spec", "containers").([]any)[0].(map[string]any)
 			if path := field(container, "readinessProbe", "httpGet", "path"); path != tc.want {
 				t.Errorf("readiness probe path = %v, want %s", path, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, exporter, want, override string
+	}{
+		{"otlp", "otlp", "otlp_grpc", ""},
+		{"otlp without rewrite", "otlp", "otlp", "rewriteDeprecatedComponentNames=false"},
+		{"otlp_grpc", "otlp_grpc", "otlp_grpc", ""},
+		{"otlp_grpc without rewrite", "otlp_grpc", "otlp_grpc", "rewriteDeprecatedComponentNames=false"},
+		{"otlp_grpc without default", "otlp_grpc", "otlp_grpc", "alternateConfig.exporters.otlp=null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := fmt.Sprintf(`settings:
+  ha:
+    enabled: true
+    replicas: 2
+otelCollector:
+  enabled: true
+  alternateConfig:
+    exporters:
+      %s:
+        endpoint: https://ingest.{{ .Release.Namespace }}.svc:4317
+    service:
+      pipelines:
+        metrics:
+          exporters: [debug, %s]
+`, tc.exporter, tc.exporter)
+			args := []string{"--show-only", "charts/otelCollector/templates/configmap.yaml"}
+			if tc.override != "" {
+				args = append(args, "--set", "otelCollector."+tc.override)
+			}
+			objects, _ := render(t, values, args...)
+			var config map[string]any
+			if err := yaml.Unmarshal([]byte(field(objects[0], "data", "relay").(string)), &config); err != nil {
+				t.Fatal(err)
+			}
+			want := []any{"debug", tc.want + "/scaler-0", tc.want + "/scaler-1"}
+			if got := field(config, "service", "pipelines", "metrics", "exporters").([]any); !slices.Equal(got, want) {
+				t.Fatalf("metrics exporters = %v, want %v", got, want)
+			}
+			for i, id := range want[1:] {
+				exporter := field(config, "exporters", id.(string)).(map[string]any)
+				if exporter["endpoint"] != fmt.Sprintf("scaling-%d.scaling-h.keda.svc:4317", i) {
+					t.Errorf("%s endpoint = %v", id, exporter["endpoint"])
+				}
+				if got := field(exporter, "tls", "server_name_override"); got != "ingest.keda.svc" {
+					t.Errorf("%s TLS server name = %v, want ingest.keda.svc", id, got)
+				}
 			}
 		})
 	}
@@ -163,7 +221,11 @@ func TestHAChart(t *testing.T) {
 				case "ConfigMap":
 					data, _ := object["data"].(map[string]any)
 					var config map[string]any
+					exporterPrefix := "otlp/"
 					if relay, ok := data["relay"]; ok {
+						// The Collector subchart rewrites otlp IDs and pipeline references by
+						// default. Operator-managed Collectors bypass that rewrite.
+						exporterPrefix = "otlp_grpc/"
 						if err := yaml.Unmarshal([]byte(relay.(string)), &config); err != nil {
 							t.Fatal(err)
 						}
@@ -182,7 +244,7 @@ func TestHAChart(t *testing.T) {
 						if name == "debug" {
 							continue
 						}
-						if !strings.HasPrefix(name, "otlp/") {
+						if !strings.HasPrefix(name, exporterPrefix) {
 							t.Fatalf("invalid exporter component ID: %s", name)
 						}
 						exporter := raw.(map[string]any)
