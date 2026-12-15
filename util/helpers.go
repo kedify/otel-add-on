@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,12 +84,10 @@ func ResolveOsEnvDuration(envName string) (*time.Duration, error) {
 }
 
 func CheckTimeOp(op types.OperationOverTime) error {
-	switch op {
-	case types.OpLastOne, types.OpRate, types.OpCount, types.OpAvg, types.OpMin, types.OpMax:
-		return nil
-	default:
+	if !slices.Contains(types.OperationsOverTime(), op) {
 		return fmt.Errorf("unknown operationOverTime:%s", op)
 	}
+	return nil
 }
 
 func IsDebug(lvl zapcore.LevelEnabler) bool {

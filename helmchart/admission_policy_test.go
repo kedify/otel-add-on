@@ -8,9 +8,11 @@ import (
 	"testing"
 	"text/template"
 
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
 	"github.com/kedify/otel-add-on/metric"
+	"github.com/kedify/otel-add-on/types"
 )
 
 type admissionAPIVersions struct{}
@@ -19,7 +21,7 @@ func (admissionAPIVersions) Has(version string) bool {
 	return version == "admissionregistration.k8s.io/v1"
 }
 
-func admissionMetricQueryRegexp(t *testing.T) *regexp.Regexp {
+func admissionVariable(t *testing.T, name string) string {
 	t.Helper()
 	// Render the actual policy and its shared regex helper with the Go template
 	// functions they use, so this test does not require a Helm binary or cluster.
@@ -56,30 +58,33 @@ func admissionMetricQueryRegexp(t *testing.T) *regexp.Regexp {
 		t.Fatal(err)
 	}
 	for _, variable := range policy.Spec.Variables {
-		if variable.Name != "mqRegexp" {
-			continue
+		if variable.Name == name {
+			return variable.Expression
 		}
-		// CEL raw strings preserve regex escapes after YAML decoding.
-		pattern, ok := strings.CutPrefix(variable.Expression, `r"""`)
-		if !ok {
-			t.Fatalf("expected a CEL raw regex string, got %q", variable.Expression)
-		}
-		pattern, ok = strings.CutSuffix(pattern, `"""`)
-		if !ok {
-			t.Fatalf("unterminated CEL raw regex string: %q", variable.Expression)
-		}
-		re, err := regexp.Compile(pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return re
 	}
-	t.Fatal("rendered admission policy has no mqRegexp variable")
-	return nil
+	t.Fatalf("rendered admission policy has no %s variable", name)
+	return ""
+}
+
+func TestAdmissionPolicyOperationsOverTime(t *testing.T) {
+	// The CEL list literal is also a YAML sequence.
+	var ops []types.OperationOverTime
+	require.NoError(t, yaml.Unmarshal([]byte(admissionVariable(t, "allowedOpsOverTime")), &ops))
+	require.ElementsMatch(t, types.OperationsOverTime(), ops)
 }
 
 func TestAdmissionPolicyMetricQueries(t *testing.T) {
-	re := admissionMetricQueryRegexp(t)
+	// CEL raw strings preserve regex escapes after YAML decoding.
+	expression := admissionVariable(t, "mqRegexp")
+	pattern, ok := strings.CutPrefix(expression, `r"""`)
+	if !ok {
+		t.Fatalf("expected a CEL raw regex string, got %q", expression)
+	}
+	pattern, ok = strings.CutSuffix(pattern, `"""`)
+	if !ok {
+		t.Fatalf("unterminated CEL raw regex string: %q", expression)
+	}
+	re := regexp.MustCompile(pattern)
 	for _, query := range []string{
 		"sum(avg(queue_depth))", "ln(queue_depth)", "1 + 2 * 3", "max(\nclamp_min(queue_depth, 1)\n)",
 		"queue_depth", "avg(queue_depth)", "min(queue_depth)", "max(queue_depth)", "sum(queue_depth)", "count(queue_depth)",

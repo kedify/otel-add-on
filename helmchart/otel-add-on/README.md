@@ -227,10 +227,12 @@ clients can reconnect through the Service. OTLP ingestion stays open. After a
 replica first warms, losing fresh samples, clearing the store, or
 garbage-collecting its last series starts a new warmup when ingestion resumes.
 
-On a replica accepting KEDA connections, `last_one` needs one fresh sample and
-`rate` needs two fresh samples with distinct timestamps per matching series.
-They can return values before full warmup. Other time operations wait for both
-the replica and the matching series to warm up. Aggregations such as `sum` and
+On a replica accepting KEDA connections, three operations can return values
+before full warmup. For each matching series, `last_one` needs one fresh sample,
+`rate` needs two fresh samples with distinct timestamps, and `irate` needs the
+two newest distinct timestamps to be fresh. Other time operations,
+including the counter total `increase`, wait for both the replica and the
+matching series to warm up. Aggregations such as `sum` and
 `count` across series use the series the replica has received so far.
 
 KEDA metric and activation calls return `Unavailable` when history is insufficient
@@ -442,7 +444,7 @@ false
 
 (Type: bool)</td>
                <td>
-               if enabled, the only aggregate that will be calculated on the fly is the one referenced in the metric query  (by default, we calculate and store all of them - sum, rate, min, max, etc.)
+               Calculate only the time operations requested for each metric. By default, the store computes last_one, min, max, avg, count, rate, irate and increase.
                </td>
                <td>
                     <div style="max-width: 200px;">

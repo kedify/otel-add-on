@@ -48,14 +48,18 @@ func TestHAHistory(t *testing.T) {
 	if value, found, err := store.Get("counter", nil, types.OpRate, types.VecSum); err != nil || !found || value != 2 {
 		t.Fatalf("rate from two fresh samples should work before warmup: value=%v, found=%t, err=%v", value, found, err)
 	}
+	if _, _, err := store.Get("counter", nil, types.OpIncrease, types.VecSum); !errors.Is(err, ErrHistoryNotReady) {
+		t.Fatalf("partial history must not report a window total: %v", err)
+	}
 	now = now.Add(3 * time.Second)
 	put("counter", now, 20)
 	assertReady(true)
-	for _, op := range []types.OperationOverTime{types.OpLastOne, types.OpRate, types.OpAvg, types.OpMin, types.OpMax, types.OpCount} {
+	for _, op := range types.OperationsOverTime() {
 		if _, found, err := store.Get("counter", nil, op, types.VecSum); err != nil || !found {
 			t.Fatalf("warm %s: found=%t, %v", op, found, err)
 		}
 	}
+	assertMetricFoundAndEqualTo(t, store, "counter", nil, types.OpIncrease, types.VecSum, 10)
 
 	// Expressions load one snapshot per metric, then apply selector labels.
 	// A cold series for another tenant must not poison an already-warm query.
@@ -121,6 +125,35 @@ func TestHAHistory(t *testing.T) {
 	defaults := NewMetricStore(&util.Config{HAEnabled: true, MetricStoreRetentionSeconds: 7}).(ms)
 	if defaults.ha.warmup != 7*time.Second {
 		t.Fatal("default warmup must follow retention")
+	}
+}
+
+func TestHACounterIntervals(t *testing.T) {
+	store := NewMetricStore(&util.Config{HAEnabled: true, MetricStoreRetentionSeconds: 10, HAWarmupSeconds: 2}).(ms)
+	now := time.Now().Truncate(time.Second)
+	store.ha.now = func() time.Time { return now }
+	put := func(at time.Time, value float64) {
+		store.Put(types.NewMetricEntry{Name: "requests", MeasurementTime: pcommon.NewTimestampFromTime(at), MeasurementValue: value})
+	}
+	put(now, 10)
+	now = now.Add(2 * time.Second)
+	put(now.Add(-3*time.Second), 12)
+	if err := store.QueryReady(types.OpIncrease); err != nil {
+		t.Fatalf("two distinct timestamps after warmup should suffice in either order: %v", err)
+	}
+	for _, op := range []types.OperationOverTime{types.OpRate, types.OpIRate, types.OpIncrease} {
+		assertMetricFoundAndEqualTo(t, store, "requests", nil, op, types.VecSum, 10)
+	}
+	put(now, 18)
+	put(now.Add(-3*time.Second), 12)
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIncrease, types.VecSum, 18)
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpRate, types.VecSum, 6)
+	// The last arrival has expired, but the two newest timestamps are still fresh.
+	now = now.Add(8 * time.Second)
+	assertMetricFoundAndEqualTo(t, store, "requests", nil, types.OpIRate, types.VecSum, 4)
+	now = now.Add(time.Second)
+	if _, _, err := store.Get("requests", nil, types.OpIRate, types.VecSum); !errors.Is(err, ErrHistoryNotReady) {
+		t.Fatalf("irate accepted an expired predecessor: %v", err)
 	}
 }
 

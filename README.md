@@ -41,6 +41,41 @@ and can talk to KEDA operator by implementing the External Scaler [contract](htt
 It queries the internal in-memory metric storage for metric value and sends it to KEDA operator. The metric query is specified as a metadata on KEDA's
 ScaledObject CR, and it provides a limited subset of features as PromQL.
 
+#### Operations over time
+
+Set `operationOverTime` in ScaledObject trigger metadata or a REST
+`/memstore/query` request. The store applies it to each labeled series before
+evaluating the expression. For example, to scale on recent request spikes, use
+
+```yaml
+metricQuery: "sum(http_requests_total)"
+operationOverTime: "irate"
+```
+
+| Operation | Value per series |
+| --- | --- |
+| `last_one` | Latest sample (default for ScaledObjects) |
+| `min`, `max`, `avg` | Minimum, maximum, or arithmetic mean of retained samples |
+| `count` | Number of retained samples |
+| `rate` | Average counter growth per second from the first retained sample to the last |
+| `irate` | Counter growth per second between the two newest distinct timestamps |
+| `increase` | Total counter growth from the first retained sample to the last |
+
+Use the last three operations with cumulative counters. Each drop counts as a
+reset to zero. For example, if the counter reads `10`, `14`, and `30` at seconds
+`0`, `8`, and `10`, then `rate` is 2/s, `irate` is 8/s, and `increase` is 20.
+Choose `rate` for smoother scaling and `irate` for faster responses to bursts.
+Use `increase` when the target is an event count. The store uses the observed
+interval without extrapolating to the retention window boundaries.
+
+Timestamps have one-second resolution. `rate`, `irate`, and `increase` use
+measurement order, keeping the last write in each second. This prevents a
+late delivery from looking like a counter reset. Other operations still use
+all samples in arrival order. Outside HA mode, counter operations return zero
+when fewer than two distinct timestamps are available. See the
+[HA warmup rules](helmchart/otel-add-on/README.md#high-availability) for replicas
+with incomplete history.
+
 #### Metric expressions
 
 Both ScaledObject `metricQuery` metadata and REST `/memstore/query` requests

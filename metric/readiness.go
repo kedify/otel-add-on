@@ -37,6 +37,8 @@ func (m ms) observeHA(entry types.NewMetricEntry, now time.Time) {
 	if m.ha.firstWrite.IsZero() || now.Unix()-int64(m.ha.latestSample) > int64(m.stalePeriodSeconds) {
 		m.ha.firstWrite = now
 		m.ha.firstSample = sample
+	} else {
+		m.ha.firstSample = min(m.ha.firstSample, sample)
 	}
 	if sample > m.ha.latestSample {
 		m.ha.latestSample = sample
@@ -112,7 +114,7 @@ func (m ms) HistoryReady() error {
 // QueryReady checks whether the replica can serve the requested operation.
 // GetSeries checks that each matching series has enough history.
 func (m ms) QueryReady(op types.OperationOverTime) error {
-	if m.ha == nil || (op != types.OpLastOne && op != types.OpRate) {
+	if m.ha == nil || (op != types.OpLastOne && op != types.OpRate && op != types.OpIRate) {
 		return m.HistoryReady()
 	}
 	m.mu.RLock()
@@ -144,9 +146,11 @@ func (m ms) checkHistory(md *types.MetricData, op types.OperationOverTime, now t
 	if op == types.OpLastOne {
 		return nil
 	}
-	if op != types.OpRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
+	if op != types.OpRate && op != types.OpIRate && (md.FirstWrite.IsZero() || now.Sub(md.FirstWrite) < m.ha.warmup) {
 		return fmt.Errorf("%w: series is warming up for %s", ErrHistoryNotReady, op)
 	}
+	// Counters use a time-ordered view. Two distinct fresh timestamps
+	// guarantee a positive interval even when the last arrival was delayed.
 	var first uint32
 	for _, sample := range md.Data {
 		age := now.Unix() - int64(sample.Time)

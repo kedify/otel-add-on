@@ -54,8 +54,7 @@ type Series struct {
 const (
 	// following aggregations can be applied across multiple metric series. This automatically happens if provided
 	// set of labels wasn't specific enough to identify just one vector. In which case we first apply the OperationOverTime
-	// and on the resulting set of numbers where each represents last_one, rate, min, max, avg of the time series, we apply
-	// this function
+	// and then aggregate the resulting values across series.
 
 	// VecSum sums the numbers (if adding a new one, update also checkVectorAggregation)
 	VecSum AggregationOverVectors = "sum"
@@ -74,16 +73,24 @@ const (
 	// OpLastOne returns the last measured value
 	OpLastOne OperationOverTime = "last_one"
 
-	// OpRate calculates the per-second growth. Suitable for monotonic time series and handles
-	// counter resets by summing positive deltas over the stored time window.
-	OpRate  OperationOverTime = "rate"
-	OpCount OperationOverTime = "count"
-	OpAvg   OperationOverTime = "avg"
-	OpMin   OperationOverTime = "min"
-	OpMax   OperationOverTime = "max"
+	// OpRate averages counter growth per second across the retained samples.
+	OpRate OperationOverTime = "rate"
+	// OpIRate measures counter growth per second between the newest distinct timestamps.
+	OpIRate OperationOverTime = "irate"
+	// OpIncrease sums observed counter growth, accounting for resets as both rates do.
+	OpIncrease OperationOverTime = "increase"
+	OpCount    OperationOverTime = "count"
+	OpAvg      OperationOverTime = "avg"
+	OpMin      OperationOverTime = "min"
+	OpMax      OperationOverTime = "max"
 
 	// when adding new AggregationOverVectors or OperationOverTime, don't forget to change also ValidatingAdmissionPolicy
 )
+
+// OperationsOverTime lists the operations accepted by queries and computed in eager mode.
+func OperationsOverTime() []OperationOverTime {
+	return []OperationOverTime{OpLastOne, OpRate, OpIRate, OpIncrease, OpCount, OpAvg, OpMin, OpMax}
+}
 
 type MemStore interface {
 	// Get retrieves the latest value from the in-memory metric store

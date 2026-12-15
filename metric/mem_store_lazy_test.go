@@ -93,6 +93,20 @@ func TestMemStoreLazyAggregatesOneAgg(t *testing.T) {
 	assertNotThere(t, ms, name, labels, ty.OpMax, ty.VecSum)
 }
 
+func TestLazyCounterOperations(t *testing.T) {
+	for op, want := range map[ty.OperationOverTime]float64{ty.OpIRate: 2, ty.OpIncrease: 14} {
+		t.Run(string(op), func(t *testing.T) {
+			store := newMetricStore(60, true, true)
+			assertNotThere(t, store, "requests", nil, op, ty.VecSum)
+			setupMetrics(store, "requests", 5, nil, 12, 4, 14)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, op, ty.VecSum, want)
+			// Calculating the increase must not implicitly subscribe to rate.
+			assertNotThere(t, store, "requests", nil, ty.OpRate, ty.VecSum)
+			assertMetricFoundAndEqualTo(t, store, "requests", nil, ty.OpRate, ty.VecSum, 0)
+		})
+	}
+}
+
 func TestMemStoreLazyAggregatesAddingOnTheFly(t *testing.T) {
 	// setup
 	ms := NewMetricStore(&util.Config{
