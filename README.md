@@ -57,11 +57,17 @@ operationOverTime: "irate"
 | `last_one` | Latest sample (default for ScaledObjects) |
 | `min`, `max`, `avg` | Minimum, maximum, or arithmetic mean of retained samples |
 | `count` | Number of retained samples |
+| `count_distinct` | Number of unique values among retained samples |
 | `rate` | Average counter growth per second from the first retained sample to the last |
 | `irate` | Counter growth per second between the two newest distinct timestamps |
 | `increase` | Total counter growth from the first retained sample to the last |
 
-Use the last three operations with cumulative counters. Each drop counts as a
+For readings of `3, 2, 1, 6, 3, 2, 3`, `count` returns 7 and `count_distinct`
+returns 4. With `operationOverTime: "count_distinct"`, `sum(metric)` adds
+the distinct counts from each series. A value seen in two series contributes
+twice. The expression `count(metric)` still counts matching series.
+
+Use `rate`, `irate`, and `increase` with cumulative counters. Each drop counts as a
 reset to zero. For example, if the counter reads `10`, `14`, and `30` at seconds
 `0`, `8`, and `10`, then `rate` is 2/s, `irate` is 8/s, and `increase` is 20.
 Choose `rate` for smoother scaling and `irate` for faster responses to bursts.

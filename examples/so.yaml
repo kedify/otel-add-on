@@ -48,6 +48,7 @@ spec:
         #   - max       ...   3    2    1    6    3    2    3    ->   6
         #   - avg       ...   3    2    1    6    3    2    3    ->   20/7
         #   - count     ...   3    2    1    6    3    2    3    ->   7
+        #   - count_distinct  3    2    1    6    3    2    3    ->   4
         # cumulative counter sampled once per second:
         #   - rate      ...   1    2    3    4    5    6   13    ->   2 per second
         #   - irate     ...   1    2    3    4    5    6   13    ->   7 per second

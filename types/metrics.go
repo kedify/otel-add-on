@@ -79,17 +79,20 @@ const (
 	OpIRate OperationOverTime = "irate"
 	// OpIncrease sums observed counter growth, accounting for resets as both rates do.
 	OpIncrease OperationOverTime = "increase"
-	OpCount    OperationOverTime = "count"
-	OpAvg      OperationOverTime = "avg"
-	OpMin      OperationOverTime = "min"
-	OpMax      OperationOverTime = "max"
+	// OpCount counts all retained samples, including repeated values.
+	OpCount OperationOverTime = "count"
+	// OpCountDistinct counts distinct values among the retained samples.
+	OpCountDistinct OperationOverTime = "count_distinct"
+	OpAvg           OperationOverTime = "avg"
+	OpMin           OperationOverTime = "min"
+	OpMax           OperationOverTime = "max"
 
 	// when adding new AggregationOverVectors or OperationOverTime, don't forget to change also ValidatingAdmissionPolicy
 )
 
 // OperationsOverTime lists the operations accepted by queries and computed in eager mode.
 func OperationsOverTime() []OperationOverTime {
-	return []OperationOverTime{OpLastOne, OpRate, OpIRate, OpIncrease, OpCount, OpAvg, OpMin, OpMax}
+	return []OperationOverTime{OpLastOne, OpRate, OpIRate, OpIncrease, OpCount, OpCountDistinct, OpAvg, OpMin, OpMax}
 }
 
 type MemStore interface {
