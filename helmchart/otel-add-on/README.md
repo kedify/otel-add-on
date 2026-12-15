@@ -444,7 +444,7 @@ false
 
 (Type: bool)</td>
                <td>
-               Calculate only the time operations requested for each metric. By default, the store computes last_one, min, max, avg, count, rate, irate and increase.
+               Calculate only the time operations requested for each metric. By default, the store computes last_one, min, max, avg, count, count_distinct, rate, irate and increase.
                </td>
                <td>
                     <div style="max-width: 200px;">

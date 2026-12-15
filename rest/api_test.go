@@ -86,10 +86,10 @@ func TestStoredMetricLabels(t *testing.T) {
 	}
 }
 
-func TestQueryCounterOperations(t *testing.T) {
+func TestQueryOperationsOverTime(t *testing.T) {
 	store := metric.NewMetricStore(&util.Config{MetricStoreRetentionSeconds: 60})
 	now := time.Now().Unix()
-	for pod, values := range map[string][]float64{"a": {10, 12, 4}, "b": {20, 22, 32}} {
+	for pod, values := range map[string][]float64{"a": {10, 12, 4}, "b": {20, 22, 32}, "c": {10, 10, 10}} {
 		for i, value := range values {
 			store.Put(types.NewMetricEntry{
 				Name: "requests", Labels: types.Labels{"pod": pod}, MeasurementValue: value,
@@ -98,7 +98,8 @@ func TestQueryCounterOperations(t *testing.T) {
 		}
 	}
 	// Pod a resets during the last interval. Handle that reset before summing pods.
-	for op, want := range map[string]float64{"rate": 4.5, "irate": 7, "increase": 18} {
+	// The value 10 contributes once for pod a and once for pod c.
+	for op, want := range map[string]float64{"rate": 4.5, "irate": 7, "increase": 18, "count": 9, "count_distinct": 7} {
 		t.Run(op, func(t *testing.T) {
 			body, err := json.Marshal(QueryRequest{Query: "sum(requests)", OperationOverTime: op})
 			require.NoError(t, err)

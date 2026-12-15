@@ -464,6 +464,27 @@ func TestMemStoreCountsOverTime(t *testing.T) {
 	assertMetricFound(t, val, found, err, 6.)
 }
 
+func TestMemStoreCountDistinctOverTime(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		stepSeconds int64
+		values      []float64
+		want        float64
+	}{
+		{"one sample", 1, []float64{42}, 1},
+		{"repeated values", 1, []float64{3, 2, 1, 6, 3, 2, 3}, 4},
+		{"same timestamp", 0, []float64{-1.5, 2, -1.5, 2.001}, 3},
+		{"expired first value", 10, []float64{99, 1, 2, 1, 2}, 2},
+		{"signed zeros and NaNs", 1, []float64{0, math.Copysign(0, -1), math.NaN(), math.NaN()}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newMetricStore(45, false, false)
+			setupMetrics(store, "reading", tt.stepSeconds, nil, tt.values...)
+			assertMetricFoundAndEqualTo(t, store, "reading", nil, ty.OpCountDistinct, ty.VecSum, tt.want)
+		})
+	}
+}
+
 func TestMemStoreRateOverTime1(t *testing.T) {
 	// setup
 	ms := newMetricStore(200, false, false)

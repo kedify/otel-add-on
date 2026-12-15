@@ -347,6 +347,8 @@ func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
 			}
 		case t.OpCount:
 			value = float64(len(md.Data))
+		case t.OpCountDistinct:
+			value = float64(countDistinct(md.Data))
 		case t.OpLastOne:
 			value = md.Data[len(md.Data)-1].Value
 		default:
@@ -354,6 +356,20 @@ func updateAggregatesOverTime(md *t.MetricData, ops []t.OperationOverTime) {
 		}
 		md.AggregatesOverTime.Store(op, value)
 	}
+}
+
+func countDistinct(data []t.ObservedValue) int {
+	seen := make(map[float64]struct{}, len(data))
+	nanCount := 0
+	for _, sample := range data {
+		// NaN never equals itself, so a map would count every NaN separately.
+		if math.IsNaN(sample.Value) {
+			nanCount = 1
+			continue
+		}
+		seen[sample.Value] = struct{}{}
+	}
+	return len(seen) + nanCount
 }
 
 // counterSamples orders counter readings by measurement time, keeping the
