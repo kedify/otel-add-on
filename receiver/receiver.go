@@ -77,14 +77,15 @@ func NewOtlpReceiver(cfg *otlpreceiver.Config, set *receiver.Settings, memStore 
 	return r, nil
 }
 
-func (r *otlpReceiver) startGRPCServer(host component.Host) error {
+func (r *otlpReceiver) startGRPCServer(ctx context.Context, host component.Host) error {
 	// If GRPC is not enabled, nothing to start.
-	if r.cfg.GRPC == nil {
+	grpcCfg := r.cfg.Protocols.GRPC.Get()
+	if grpcCfg == nil {
 		return nil
 	}
 
 	var err error
-	if r.serverGRPC, err = r.cfg.GRPC.ToServer(context.Background(), host, r.settings.TelemetrySettings, r.serverOptions...); err != nil {
+	if r.serverGRPC, err = grpcCfg.ToServer(ctx, host.GetExtensions(), r.settings.TelemetrySettings, r.serverOptions...); err != nil {
 		return err
 	}
 
@@ -92,9 +93,9 @@ func (r *otlpReceiver) startGRPCServer(host component.Host) error {
 		pmetricotlp.RegisterGRPCServer(r.serverGRPC, New(r.nextMetrics, r.obsrepGRPC, r.metricMemStore, r.debug))
 	}
 
-	r.settings.Logger.Info("Starting GRPC server", zap.String("endpoint", r.cfg.GRPC.NetAddr.Endpoint))
+	r.settings.Logger.Info("Starting GRPC server", zap.String("endpoint", grpcCfg.NetAddr.Endpoint))
 	var gln net.Listener
-	if gln, err = r.cfg.GRPC.NetAddr.Listen(context.Background()); err != nil {
+	if gln, err = grpcCfg.NetAddr.Listen(ctx); err != nil {
 		return err
 	}
 
@@ -111,12 +112,8 @@ func (r *otlpReceiver) startGRPCServer(host component.Host) error {
 
 // Start runs the trace receiver on the gRPC server. Currently
 // it also enables the metrics receiver too.
-func (r *otlpReceiver) Start(_ context.Context, host component.Host) error {
-	if err := r.startGRPCServer(host); err != nil {
-		return err
-	}
-
-	return nil
+func (r *otlpReceiver) Start(ctx context.Context, host component.Host) error {
+	return r.startGRPCServer(ctx, host)
 }
 
 // Shutdown is a method to turn off receiving.

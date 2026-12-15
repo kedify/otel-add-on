@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/config/configgrpc"
-	"go.opentelemetry.io/collector/config/confignet"
+	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configtls"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/consumer/consumererror"
@@ -65,16 +65,14 @@ func TestOTLPReceiverMutualTLSWithCA(t *testing.T) {
 	tt := componenttest.NewTelemetry()
 	t.Cleanup(func() { require.NoError(t, tt.Shutdown(context.Background())) })
 
-	cfg := createDefaultConfig().(*otlpreceiver.Config)
-	cfg.GRPC.NetAddr.Endpoint = addr
-	cfg.GRPC.TLSSetting = &configtls.ServerConfig{
+	cfg := newGRPCTestConfig()
+	cfg.Protocols.GRPC.Get().TLS = configoptional.Some(configtls.ServerConfig{
 		Config: configtls.Config{
 			CertFile: serverCertFilePath,
 			KeyFile:  serverKeyFilePath,
 		},
 		ClientCAFile: caCertFilePath,
-	}
-	cfg.HTTP = nil
+	})
 	sink := &testmc{
 		consumeSuccessCount: ptr.To(0),
 		consumeErrCount:     ptr.To(0),
@@ -110,15 +108,13 @@ func TestOTLPReceiverTLSCaCertOnly(t *testing.T) {
 	tt := componenttest.NewTelemetry()
 	t.Cleanup(func() { require.NoError(t, tt.Shutdown(context.Background())) })
 
-	cfg := createDefaultConfig().(*otlpreceiver.Config)
-	cfg.GRPC.NetAddr.Endpoint = addr
-	cfg.GRPC.TLSSetting = &configtls.ServerConfig{
+	cfg := newGRPCTestConfig()
+	cfg.Protocols.GRPC.Get().TLS = configoptional.Some(configtls.ServerConfig{
 		Config: configtls.Config{
 			CertFile: serverCertFilePath,
 			KeyFile:  serverKeyFilePath,
 		},
-	}
-	cfg.HTTP = nil
+	})
 	sink := &testmc{
 		consumeSuccessCount: ptr.To(0),
 		consumeErrCount:     ptr.To(0),
@@ -145,15 +141,13 @@ func TestOTLPReceiverMutualTLSNoCA(t *testing.T) {
 	tt := componenttest.NewTelemetry()
 	t.Cleanup(func() { require.NoError(t, tt.Shutdown(context.Background())) })
 
-	cfg := createDefaultConfig().(*otlpreceiver.Config)
-	cfg.GRPC.NetAddr.Endpoint = addr
-	cfg.GRPC.TLSSetting = &configtls.ServerConfig{
+	cfg := newGRPCTestConfig()
+	cfg.Protocols.GRPC.Get().TLS = configoptional.Some(configtls.ServerConfig{
 		Config: configtls.Config{
 			CertFile: serverCertFilePath,
 			KeyFile:  serverKeyFilePath,
 		},
-	}
-	cfg.HTTP = nil
+	})
 	sink := &testmc{
 		consumeSuccessCount: ptr.To(0),
 		consumeErrCount:     ptr.To(0),
@@ -245,9 +239,7 @@ func TestOTLPReceiverGRPCMetricsIngest(t *testing.T) {
 	tt := componenttest.NewTelemetry()
 	t.Cleanup(func() { require.NoError(t, tt.Shutdown(context.Background())) })
 
-	cfg := createDefaultConfig().(*otlpreceiver.Config)
-	cfg.GRPC.NetAddr.Endpoint = addr
-	cfg.HTTP = nil
+	cfg := newGRPCTestConfig()
 	sink := testmc{
 		consumeSuccessCount: ptr.To(0),
 		consumeErrCount:     ptr.To(0),
@@ -287,15 +279,14 @@ func TestOTLPReceiverGRPCMetricsIngest(t *testing.T) {
 	assertReceiverMetrics(t, tt, otlpReceiverID, "grpc", expectedReceivedBatches*metricsCount*dataPointsPerMetricCount, expectedIngestionBlockedRPCs*metricsCount*dataPointsPerMetricCount)
 }
 
-func createDefaultConfig() component.Config {
+func newGRPCTestConfig() *otlpreceiver.Config {
 	grpcCfg := configgrpc.NewDefaultServerConfig()
-	grpcCfg.NetAddr = confignet.NewDefaultAddrConfig()
-	grpcCfg.NetAddr.Transport = confignet.TransportTypeTCP
+	grpcCfg.NetAddr.Endpoint = addr
 	grpcCfg.ReadBufferSize = 512 * 1024
 
 	return &otlpreceiver.Config{
 		Protocols: otlpreceiver.Protocols{
-			GRPC: grpcCfg,
+			GRPC: configoptional.Some(grpcCfg),
 		},
 	}
 }
@@ -317,8 +308,8 @@ func assertReceiverMetrics(t *testing.T, tt *componenttest.Telemetry, id compone
 	metricdatatest.AssertEqual(t,
 		metricdata.Metrics{
 			Name:        metricNameAcceptedPoints,
-			Description: "Number of metric points successfully pushed into the pipeline. [alpha]",
-			Unit:        "{datapoints}",
+			Description: "Number of metric points successfully pushed into the pipeline. [Alpha]",
+			Unit:        "{datapoint}",
 			Data: metricdata.Sum[int64]{
 				Temporality: metricdata.CumulativeTemporality,
 				IsMonotonic: true,
@@ -338,8 +329,8 @@ func assertReceiverMetrics(t *testing.T, tt *componenttest.Telemetry, id compone
 	metricdatatest.AssertEqual(t,
 		metricdata.Metrics{
 			Name:        metricNameRefusedPoints,
-			Description: "Number of metric points that could not be pushed into the pipeline. [alpha]",
-			Unit:        "{datapoints}",
+			Description: "Number of metric points that could not be pushed into the pipeline. [Alpha]",
+			Unit:        "{datapoint}",
 			Data: metricdata.Sum[int64]{
 				Temporality: metricdata.CumulativeTemporality,
 				IsMonotonic: true,
