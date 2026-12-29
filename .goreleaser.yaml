@@ -1,12 +1,14 @@
 project_name: otel-add-on
 env:
+  - FIPS_MODULE_VERSION=v1.0.0
   - IMAGE_TAG={{ if index .Env "IMAGE_TAG" }}{{ .Env.IMAGE_TAG }}{{ else }}{{ .Tag }}{{ end }}
   - GH_REPO_ORG={{ if index .Env "GH_REPO_ORG" }}{{ .Env.GH_REPO_ORG }}{{ else }}kedify{{ end }}
 
 builds:
   - &BASE_BUILD
-    skip: true
-    id: base
+    id: otel-add-on
+    binary: bin/otel-add-on
+    main: main.go
     env:
       - CGO_ENABLED=0
     goos:
@@ -14,42 +16,17 @@ builds:
     goarch:
       - amd64
       - arm64
-    ldflags: &ldflags
+    ldflags:
       - -X github.com/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}/build.gitCommit={{ .Commit }} -X github.com/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}/build.version={{ .Env.IMAGE_TAG }}
-  - &HARDENED_BUILD
-    <<: *BASE_BUILD
-    id: hardened
-    env:
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=boringcrypto
-      - BUILD_EXTRA_GO_LDFLAGS="-linkmode=external -extldflags=-static"
-    goarch:
-      - amd64
-  - &HARDENED_BUILD_ARM
-    <<: *BASE_BUILD
-    id: hardened-arm
-    env:
-      - CC=aarch64-linux-gnu-gcc
-      - CGO_ENABLED=1
-      - GOEXPERIMENT=boringcrypto
-      - BUILD_EXTRA_GO_LDFLAGS="-linkmode=external -extldflags=-static"
-    goarch:
-      - arm64
   - <<: *BASE_BUILD
-    skip: false
-    id: otel-add-on
-    binary: bin/otel-add-on
-    main: main.go
-  - <<: *HARDENED_BUILD
-    skip: false
-    id: otel-add-on-hardened-amd64
-    main: main.go
-    binary: bin/otel-add-on
-  - <<: *HARDENED_BUILD_ARM
-    skip: false
-    id: otel-add-on-hardened-arm64
-    main: main.go
-    binary: bin/otel-add-on
+    id: otel-add-on-hardened
+    env:
+      - CGO_ENABLED=0
+      - GOFIPS140={{ .Env.FIPS_MODULE_VERSION }}
+    hooks:
+      post:
+        - cmd: ./hack/verify-fips140.sh "{{ .Path }}" {{ .Env.FIPS_MODULE_VERSION }} {{ .Arch }}
+          output: true
 
 release:
   draft: true
@@ -59,8 +36,11 @@ changelog:
 
 dockers:
   - &BASE_IMG
-    skip_push: true
-    id: base
+    dockerfile: Dockerfile.goreleaser
+    id: otel-add-on
+    ids: [otel-add-on]
+    image_templates:
+      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-amd64"
     use: buildx
     goarch: amd64
     build_flag_templates:
@@ -85,7 +65,10 @@ dockers:
           "--label=org.opencontainers.image.source=https://github.com/kedify/otel-add-on/pkgs/container/otel-add-on"
   - &BASE_IMG_ARM
     <<: *BASE_IMG
-    id: base-arm
+    id: otel-add-on-arm64
+    ids: [otel-add-on]
+    image_templates:
+      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-arm64"
     goarch: arm64
     build_flag_templates:
       - "--platform=linux/arm64"
@@ -98,11 +81,14 @@ dockers:
       - *LABEL7
       - *LABEL8
       - *LABEL9
-  - &HARDENED_IMG
-    <<: *BASE_IMG
-    id: hardened
+  - <<: *BASE_IMG
+    id: otel-add-on-amd64-hardened
+    ids: [otel-add-on-hardened]
+    image_templates:
+      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-amd64-hardened"
     build_flag_templates:
-      - "--build-arg=BASE_IMAGE=cgr.dev/chainguard/glibc-dynamic:latest"
+      - "--label=io.kedify.crypto.module=go-fips140"
+      - "--label=io.kedify.crypto.version={{ .Env.FIPS_MODULE_VERSION }}"
       - "--platform=linux/amd64"
       - *LABEL1
       - *LABEL2
@@ -113,11 +99,14 @@ dockers:
       - *LABEL7
       - *LABEL8
       - *LABEL9
-  - &HARDENED_IMG_ARM
-    <<: *BASE_IMG_ARM
-    id: hardened-arm
+  - <<: *BASE_IMG_ARM
+    id: otel-add-on-arm64-hardened
+    ids: [otel-add-on-hardened]
+    image_templates:
+      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-arm64-hardened"
     build_flag_templates:
-      - "--build-arg=BASE_IMAGE=cgr.dev/chainguard/glibc-dynamic:latest"
+      - "--label=io.kedify.crypto.module=go-fips140"
+      - "--label=io.kedify.crypto.version={{ .Env.FIPS_MODULE_VERSION }}"
       - "--platform=linux/arm64"
       - *LABEL1
       - *LABEL2
@@ -128,35 +117,6 @@ dockers:
       - *LABEL7
       - *LABEL8
       - *LABEL9
-
-  - <<: *BASE_IMG
-    id: otel-add-on
-    ids: [otel-add-on]
-    image_templates:
-      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-amd64"
-    dockerfile: "Dockerfile.goreleaser"
-    skip_push: false
-  - <<: *BASE_IMG_ARM
-    id: otel-add-on-arm64
-    ids: [otel-add-on]
-    image_templates:
-      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-arm64"
-    dockerfile: "Dockerfile.goreleaser"
-    skip_push: false
-  - <<: *HARDENED_IMG
-    id: otel-add-on-amd64-hardened
-    ids: [otel-add-on-hardened-amd64]
-    image_templates:
-      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-amd64-hardened"
-    dockerfile: "Dockerfile.goreleaser"
-    skip_push: false
-  - <<: *HARDENED_IMG_ARM
-    id: otel-add-on-arm64-hardened
-    ids: [otel-add-on-hardened-arm64]
-    image_templates:
-      - "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-arm64-hardened"
-    dockerfile: "Dockerfile.goreleaser"
-    skip_push: false
 
 docker_manifests:
   - name_template: "ghcr.io/{{ .Env.GH_REPO_ORG }}/{{ .ProjectName }}:{{ .Env.IMAGE_TAG }}-hardened"
@@ -187,6 +147,5 @@ archives:
   - format: binary
     id: hardened
     builds:
-      - otel-add-on-hardened-amd64
-      - otel-add-on-hardened-arm64
+      - otel-add-on-hardened
     name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}_hardened"

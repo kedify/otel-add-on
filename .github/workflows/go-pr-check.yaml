@@ -82,6 +82,14 @@ jobs:
           helm dependency build helmchart/otel-add-on
           make test
 
+      - name: Test FIPS image selection
+        run: python3 -B -m unittest hack/test_fips_images.py
+
+      - name: Test hardened scaler TLS profiles
+        run: |
+          module=$(yq -er '.env[] | select(test("^FIPS_MODULE_VERSION=")) | split("=")[1]' .goreleaser.yaml)
+          GOFIPS140="$module" CGO_ENABLED=0 go test ./util ./receiver
+
   build-and-publish-images:
     needs: [ go-build-test ]
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-ci') && (github.event.action != 'unlabeled' || github.event.label.name == 'skip-ci') }}
@@ -89,7 +97,6 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    secrets: inherit
     uses: ./.github/workflows/release-image.yaml
     with:
       tag: pr-${{ github.event.pull_request.number }}

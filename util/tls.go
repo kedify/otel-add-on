@@ -2,6 +2,7 @@ package util
 
 import (
 	"context"
+	"crypto/fips140"
 	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
@@ -40,6 +41,9 @@ func (cfg *Config) GRPCCredentials(ctx context.Context) (otlp, keda credentials.
 func serverCredentials(ctx context.Context, settings *configtls.ServerConfig, profile string) (credentials.TransportCredentials, error) {
 	if settings.CertFile == "" || settings.KeyFile == "" {
 		return nil, errors.New("TLS requires both a server certificate file and a key file")
+	}
+	if profile == "mldsa87" && fips140.Version() == "v1.0.0" {
+		return nil, errors.New("mldsa87 is unavailable with Go Cryptographic Module v1.0.0")
 	}
 	cfg, err := settings.LoadTLSConfig(ctx)
 	if err != nil {
