@@ -151,7 +151,7 @@ When enabling TLS on either scaler gRPC listener, choose a profile supported by 
 | `settings.tls.profile` | Requirement |
 | --- | --- |
 | `mlkem1024` (default) | TLS 1.3 with standalone ML-KEM-1024 or SecP384r1MLKEM1024. Existing signing certificates can be used. Clients must offer a matching group. |
-| `mldsa87` | TLS 1.3 and ML-DSA-87 server certificates, including supplied intermediates. OTLP mutual TLS also requires a verified ML-DSA-87 client chain. ECDHE P-384 is available alongside the two ML-KEM groups. Use a dedicated ML-DSA-87 root and enable server-name verification on clients. |
+| `mldsa87` | TLS 1.3 and ML-DSA-87 server certificates, including supplied intermediates. OTLP mutual TLS also requires a verified ML-DSA-87 client chain. ECDHE P-384 is available alongside the two ML-KEM groups. Use a dedicated ML-DSA-87 root and enable server-name verification on clients. The hardened image uses Go Cryptographic Module v1.0.0, which does not support this profile. |
 | `compatible` | Go and gRPC TLS defaults for existing peers. Classical key exchange and certificates are permitted. |
 
 TLS-enabled upgrades require a matching scaler image. The chart passes the profile as a startup argument so an older binary fails visibly. Stock Collector images that cannot offer either ML-KEM-1024 group can use the [ML-DSA example](../../examples/pipelines-tls/) with compatible certificates, or set `compatible` while migrating. The profiles cover the scaler's OTLP and KEDA listeners. REST and internal metrics use HTTP.

@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/fips140"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
@@ -26,8 +27,6 @@ import (
 )
 
 func TestServerTLSProfiles(t *testing.T) {
-	pq, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	require.NoError(t, err)
 	classical, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	require.NoError(t, err)
 	dir := t.TempDir()
@@ -35,21 +34,17 @@ func TestServerTLSProfiles(t *testing.T) {
 		Config:       configtls.Config{CertFile: filepath.Join(dir, "server.crt"), KeyFile: filepath.Join(dir, "server.key"), ReloadInterval: time.Nanosecond},
 		ClientCAFile: filepath.Join(dir, "ca.crt"), ReloadClientCAFile: true,
 	}
-	pqCert, pqKey := testIdentity(t, pq, 1)
 	ecCert, ecKey := testIdentity(t, classical, 2)
 	writePair := func(cert, key []byte) {
 		require.NoError(t, os.WriteFile(settings.CertFile, cert, 0600))
 		require.NoError(t, os.WriteFile(settings.KeyFile, key, 0600))
 	}
-	// Both identities are trusted. Rejection in the ML-DSA profile exercises
-	// the algorithm policy independently of ordinary X.509 verification.
 	roots := x509.NewCertPool()
-	require.True(t, roots.AppendCertsFromPEM(pqCert))
 	require.True(t, roots.AppendCertsFromPEM(ecCert))
-	require.NoError(t, os.WriteFile(settings.ClientCAFile, append(pqCert, ecCert...), 0600))
-	clientCert, err := tls.X509KeyPair(pqCert, pqKey)
+	require.NoError(t, os.WriteFile(settings.ClientCAFile, ecCert, 0600))
+	ecIdentity, err := tls.X509KeyPair(ecCert, ecKey)
 	require.NoError(t, err)
-	client := &tls.Config{RootCAs: roots, ServerName: "scaler.test", Certificates: []tls.Certificate{clientCert}, NextProtos: []string{"h2"}}
+	client := &tls.Config{RootCAs: roots, ServerName: "scaler.test", Certificates: []tls.Certificate{ecIdentity}, NextProtos: []string{"h2"}}
 
 	writePair(ecCert, ecKey)
 	server, err := serverCredentials(t.Context(), settings, "mlkem1024")
@@ -67,10 +62,29 @@ func TestServerTLSProfiles(t *testing.T) {
 	client.MaxVersion = tls.VersionTLS12
 	_, err = testHandshake(server, client)
 	require.Error(t, err)
+	server, err = serverCredentials(t.Context(), settings, "compatible")
+	require.NoError(t, err)
+	_, err = testHandshake(server, client)
+	require.NoError(t, err)
 	client.MaxVersion = 0
+
 	_, err = serverCredentials(t.Context(), settings, "mldsa87")
+	if fips140.Version() == "v1.0.0" {
+		require.ErrorContains(t, err, "mldsa87 is unavailable")
+		return
+	}
 	require.Error(t, err)
 
+	// Both identities are trusted. Rejection in the ML-DSA profile exercises
+	// the algorithm policy independently of ordinary X.509 verification.
+	pq, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	require.NoError(t, err)
+	pqCert, pqKey := testIdentity(t, pq, 1)
+	require.True(t, roots.AppendCertsFromPEM(pqCert))
+	require.NoError(t, os.WriteFile(settings.ClientCAFile, append(pqCert, ecCert...), 0600))
+	clientCert, err := tls.X509KeyPair(pqCert, pqKey)
+	require.NoError(t, err)
+	client.Certificates = []tls.Certificate{clientCert}
 	writePair(pqCert, pqKey)
 	server, err = serverCredentials(t.Context(), settings, "mldsa87")
 	require.NoError(t, err)
@@ -92,8 +106,6 @@ func TestServerTLSProfiles(t *testing.T) {
 	_, err = testHandshake(server, client)
 	require.Error(t, err)
 	client.CurvePreferences = []tls.CurveID{tls.CurveP384}
-	ecIdentity, err := tls.X509KeyPair(ecCert, ecKey)
-	require.NoError(t, err)
 	client.Certificates = []tls.Certificate{ecIdentity}
 	_, err = testHandshake(server, client)
 	require.Error(t, err)
@@ -101,13 +113,6 @@ func TestServerTLSProfiles(t *testing.T) {
 	writePair(ecCert, ecKey)
 	_, err = testHandshake(server, client)
 	require.Error(t, err, "rotation to a classical server certificate must fail closed")
-
-	server, err = serverCredentials(t.Context(), settings, "compatible")
-	require.NoError(t, err)
-	client.MaxVersion = tls.VersionTLS12
-	client.Certificates = []tls.Certificate{ecIdentity}
-	_, err = testHandshake(server, client)
-	require.NoError(t, err)
 }
 
 func TestGRPCCredentialsRequireCompleteIdentity(t *testing.T) {

@@ -11,10 +11,7 @@ on:
         description: "use GoReleaser for full workflow of the releaser (without --snapshot and retagging)"
         required: false
         default: true
-        type: choice
-        options:
-          - true
-          - false
+        type: boolean
   workflow_call:
     inputs:
       tag:
@@ -27,6 +24,9 @@ on:
         default: true
         type: boolean
 
+env:
+  REPORT: kedify-fips-attestation-${{ inputs.tag }}
+
 jobs:
   build-and-publish-images:
     timeout-minutes: 100
@@ -38,11 +38,29 @@ jobs:
       id-token: write # needed for signing the images with GitHub OIDC Token
 
     name: build-images
+    outputs:
+      signing_artifact_id: ${{ steps.signing_inputs.outputs.artifact-id }}
     env:
       FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
+      - name: Require a release tag and configured signing secrets
+        if: inputs.releaseWithGoReleaser == true
+        env:
+          TAG: ${{ inputs.tag }}
+          HAS_SIGNING_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' && secrets.COSIGN_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/$TAG" || ! "$TAG" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]]; then
+            echo "::error::Select the matching release tag for a full build"
+            exit 1
+          fi
+          if [[ "$HAS_SIGNING_KEY" != true ]]; then
+            echo "::error::Configure COSIGN_PRIVATE_KEY and COSIGN_PASSWORD before releasing"
+            exit 1
+          fi
+
       - name: Maximize build space
-        uses: easimon/maximize-build-space@v10
+        uses: easimon/maximize-build-space@c28619d8999a147d5e09c1199f84ff6af6ad5794 # v10
         with:
           overprovision-lvm: 'true'
           remove-dotnet: 'true'
@@ -53,9 +71,13 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.releaseWithGoReleaser == true && inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+
+      - name: Require a release commit from main
+        if: inputs.releaseWithGoReleaser == true
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
       - uses: actions/setup-go@v5
         with:
@@ -75,9 +97,6 @@ jobs:
       - name: Set up QEMU # required for multi-arch builds by GoReleaser
         uses: docker/setup-qemu-action@v3
 
-      - name: Install arm C compiler toolchain # for boring crypto
-        run: sudo apt-get update && sudo apt-get install -y gccgo-aarch64-linux-gnu
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -87,12 +106,65 @@ jobs:
         uses: goreleaser/goreleaser-action@v5
         with:
           distribution: goreleaser
-          version: '~> v1'
+          version: v1.26.2
           args: release --clean --timeout 90m
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_TAG: ${{ inputs.tag }}
 
+      - name: Check out KEDA's shared FIPS report generator
+        if: inputs.releaseWithGoReleaser == true
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: kedify/github-meta
+          ref: 3b9d944c55da8173e530a435638dbdcc0edc6e37
+          path: .kedify-github-meta
+          token: ${{ secrets.GH_PAT }}
+          persist-credentials: false
+          sparse-checkout: tools/fips-attestation
+
+      - name: Generate the FIPS attestation and PDF
+        if: inputs.releaseWithGoReleaser == true
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_REPO: ${{ github.repository }}
+          FIPS_BUILDINFO_DIR: dist/fips-buildinfo
+          FIPS_MANIFESTS_JSON: dist/fips-manifests.json
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            test -s "$FIPS_BUILDINFO_DIR/otel-add-on-hardened-$arch.txt"
+          done
+          mkdir -p dist/publish
+          jq -e --arg image "ghcr.io/kedify/otel-add-on:$RELEASE_TAG" -f hack/fips-images.jq \
+            dist/artifacts.json > dist/publish/images.json
+          FIPS_MODULE_VERSION=$(yq -er '.env[] | select(test("^FIPS_MODULE_VERSION=")) | split("=")[1]' .goreleaser.yaml)
+          export FIPS_MODULE_VERSION
+          jq --arg name "ghcr.io/kedify/otel-add-on:$RELEASE_TAG-hardened" \
+            '[{name: $name, digest: .manifest}]' dist/publish/images.json > "$FIPS_MANIFESTS_JSON"
+          RELEASE_COMMIT=$(git rev-parse HEAD)
+          export RELEASE_COMMIT
+          tools=.kedify-github-meta/tools/fips-attestation
+          "$tools/generate.sh" > "dist/publish/$REPORT.md"
+          (cd "$tools" && npm ci --ignore-scripts --no-audit --no-fund)
+          "$tools/node_modules/.bin/md-to-pdf" "dist/publish/$REPORT.md" \
+            --stylesheet "$tools/pdf.css" \
+            --pdf-options '{"format":"A4","margin":"20mm"}' \
+            --launch-options '{"executablePath":"/usr/bin/google-chrome"}'
+          test -s "dist/publish/$REPORT.pdf"
+
+      - name: Upload signing inputs
+        if: inputs.releaseWithGoReleaser == true
+        id: signing_inputs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: otel-add-on-fips-${{ github.run_attempt }}
+          path: |
+            dist/publish/images.json
+            dist/publish/${{ env.REPORT }}.md
+            dist/publish/${{ env.REPORT }}.pdf
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Add Kubernetes compatibility to release notes
         if: inputs.releaseWithGoReleaser == true
@@ -121,7 +193,7 @@ jobs:
         if: "${{ inputs.releaseWithGoReleaser != true }}"
         uses: goreleaser/goreleaser-action@v5
         with:
-          version: v1.24.0
+          version: v1.26.2
           args: release --clean --snapshot --skip=validate --skip=publish --skip=sbom --skip=sign --skip=announce --release-notes /dev/null
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -155,3 +227,55 @@ jobs:
         run: |
           docker push "$IMAGE"
           echo "Published $IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+  # Keep the long-lived key off the runner that builds images and renders the PDF.
+  sign-release:
+    needs: build-and-publish-images
+    if: inputs.releaseWithGoReleaser == true && github.ref_type == 'tag' && github.ref_name == inputs.tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.build-and-publish-images.outputs.signing_artifact_id }}
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v2.6.5
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Validate release inputs
+        run: |
+          set -euo pipefail
+          test -s "$REPORT.md"
+          test -s "$REPORT.pdf"
+          jq -er '
+            [.amd64, .arm64, .manifest, .standard]
+            | if (unique | length) == 4 and all(.[]; type == "string" and test("^sha256:[0-9a-f]{64}$"))
+              then .[:3][] else error("Invalid otel-add-on image digests") end
+          ' images.json > hardened-digests.txt
+      - name: Sign hardened images, manifest and FIPS documents
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${COSIGN_PRIVATE_KEY:?Missing Kedify signing key}"
+          while read -r digest; do
+            cosign sign --yes --key env://COSIGN_PRIVATE_KEY "ghcr.io/kedify/otel-add-on@$digest"
+          done < hardened-digests.txt
+          for file in "$REPORT.md" "$REPORT.pdf"; do
+            cosign sign-blob --yes --key env://COSIGN_PRIVATE_KEY --output-signature "$file.sig" "$file"
+          done
+      - name: Attach signed FIPS documents to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$REPORT.md" "$REPORT.md.sig" "$REPORT.pdf" "$REPORT.pdf.sig"
